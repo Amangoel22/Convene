@@ -331,7 +331,7 @@ export function InventoryPage() {
           icon={Boxes}
           title="No hardware inventory added"
           description="Add physical equipment, cables, projectors, and hardware assets required for your event."
-          actionLabel={isLead ? "Add Equipment" : undefined}
+          actionLabel={isLead && !eventIsComplete ? "Add Equipment" : undefined}
           onAction={isLead ? handleOpenAdd : undefined}
         />
       ) : (

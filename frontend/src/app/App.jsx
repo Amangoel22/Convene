@@ -63,6 +63,7 @@ function RouteLoader() {
 
 // Validates the persisted session before rendering protected application routes.
 function ProtectedRoute({ children, requireTeam = false }) {
+  const signedIn = useAppStore((state) => Boolean(state.currentUser));
   const activeEvent = useAppStore((state) => state.activeEvent);
   const [loadFailed, setLoadFailed] = useState(false);
 
@@ -176,6 +177,9 @@ function ProtectedRoute({ children, requireTeam = false }) {
     // Send unauthenticated deep links back to the public landing page.
     return <Navigate to="/" replace />;
   }
+
+  // Logout clears both identity and active event before navigation completes.
+  if (!signedIn) return <Navigate to="/login" replace />;
 
   if (requireTeam && !activeEvent?.isOrganizingTeam) {
     return <Navigate to="/onboarding" replace />;

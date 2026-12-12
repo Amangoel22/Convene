@@ -7,3 +7,7 @@ dist
 *.tsbuildinfo
 summary.md
 # PHASE2.md
+
+# Local security reports
+/security.md
+/security update.md

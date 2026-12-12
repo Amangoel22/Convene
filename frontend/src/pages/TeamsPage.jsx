@@ -1112,7 +1112,7 @@ export function TeamsPage() {
           <EmptyState
             title="No teams created."
             description="No organizing teams match your search. Create a team to build your directory."
-            actionLabel="Create Team"
+            actionLabel={isLead && !eventIsComplete ? "Create Team" : undefined}
             onAction={() => setCreateModalOpen(true)}
           />
         </div>

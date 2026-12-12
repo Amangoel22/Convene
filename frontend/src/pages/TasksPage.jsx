@@ -1082,7 +1082,11 @@ export function TasksPage() {
             <EmptyState
               title="No tasks yet."
               description="No operational tasks match your filters. Create a new task or adjust your search criteria."
-              actionLabel="Create your first task"
+              actionLabel={
+                isLead && !eventIsComplete
+                  ? "Create your first task"
+                  : undefined
+              }
               onAction={() => setNewTaskOpen(true)}
             />
           </div>

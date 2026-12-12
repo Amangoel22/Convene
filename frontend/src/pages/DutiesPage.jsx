@@ -377,7 +377,9 @@ export function DutiesPage() {
               ? "Create a duty and assign it to any pending or registered team member."
               : "Assigned duties will appear here after an organizer assigns them to your team member record."
           }
-          actionLabel={isLead ? "Assign New Duty" : undefined}
+          actionLabel={
+            isLead && !eventIsComplete ? "Assign New Duty" : undefined
+          }
           onAction={
             isLead
               ? () => {

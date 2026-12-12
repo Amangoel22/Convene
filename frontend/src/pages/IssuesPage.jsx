@@ -261,7 +261,7 @@ export function IssuesPage() {
           icon={ShieldAlert}
           title="No operational issues reported"
           description="Log equipment glitches, power drops, or floor incidents. Anyone can report an incident."
-          actionLabel="Report Issue"
+          actionLabel={!eventIsComplete ? "Report Issue" : undefined}
           onAction={
             eventIsComplete ? undefined : () => setCreateModalOpen(true)
           }

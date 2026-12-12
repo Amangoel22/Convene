@@ -142,7 +142,9 @@ export function ResourcesPage() {
           icon={Library}
           title="No documents uploaded"
           description="Upload event operating rulebooks, sponsor brand asset packs, or judging guides for organizing members."
-          actionLabel={isLead ? "Upload Resource" : undefined}
+          actionLabel={
+            isLead && !eventIsComplete ? "Upload Resource" : undefined
+          }
           onAction={isLead ? () => setModalOpen(true) : undefined}
         />
       ) : (

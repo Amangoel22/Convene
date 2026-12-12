@@ -520,7 +520,9 @@ export function ParticipantsPage() {
           <EmptyState
             title="No matching participants found."
             description="Create a participant or import a workbook to start building your event directory."
-            actionLabel={isLead ? "Create Participant" : undefined}
+            actionLabel={
+              isLead && !eventIsComplete ? "Create Participant" : undefined
+            }
             onAction={isLead ? () => setCreateModalOpen(true) : undefined}
           />
         </div>

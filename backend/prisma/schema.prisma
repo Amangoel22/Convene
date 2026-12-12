@@ -180,6 +180,7 @@ model OrgMember {
   user            User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
   tasks           Task[]
   dutyAssignments DutyAssignment[]
+  additionalTasks Task[] @relation("AdditionalTaskMembers")
 
   @@unique([eventId, userId], name: "unique_event_org_member_user")
   @@index([eventId, orgTeamId])
@@ -319,6 +320,7 @@ model Task {
   lastUpdatedByName   String?    @map("last_updated_by_name") @db.VarChar(150)
   event               Event      @relation(fields: [eventId], references: [id], onDelete: Cascade)
   orgTeam             OrgTeam?   @relation(fields: [orgTeamId], references: [id], onDelete: SetNull)
+  additionalMembers   OrgMember[] @relation("AdditionalTaskMembers")
   assignedOrgMember   OrgMember? @relation(fields: [assignedOrgMemberId], references: [id], onDelete: SetNull)
 
   @@index([eventId, status])
@@ -365,6 +367,7 @@ enum IssueStatus {
   Open
   In_Progress @map("In Progress")
   Resolved
+  Closed
 }
 
 model Issue {

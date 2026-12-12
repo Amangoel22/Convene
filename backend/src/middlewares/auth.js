@@ -1,4 +1,5 @@
 // Purpose: auth implements this source module.
+import { organizingEventIds } from "../utils/organizingTeam.js";
 import { verifyToken } from "../utils/auth.js";
 import { prisma } from "../config/prisma.js";
 
@@ -63,6 +64,23 @@ export function authorizeEventMembership(
     }
   };
 }
+
+// Read access for the organizing workspace. Keep lead-only writes separate.
+export const authorizeOrganizingTeam = [
+  authorizeEventMembership(),
+  async (req, res, next) => {
+    try {
+      const ids = await organizingEventIds(req.user.id, [req.eventMembership]);
+      if (!ids.has(req.eventId))
+        return res.status(403).json({ error: "Access denied for this event." });
+      next();
+    } catch {
+      return res
+        .status(500)
+        .json({ error: "Could not verify organizing team access." });
+    }
+  },
+];
 
 // Handles authorizeOrgLead.
 export function authorizeOrgLead() {

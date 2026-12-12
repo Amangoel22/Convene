@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "node src/server.js",
+    "dev": "node --watch src/server.js",
     "build": "node --check src/app.js && node --check src/server.js",
     "test": "node --test tests/*.test.js",
     "start": "node dist/server.js",

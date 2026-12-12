@@ -42,7 +42,12 @@ router.post("/verify", authenticate, async (req, res) => {
         },
       },
     });
-    if (!membership || membership.role !== "organizer")
+    const access = await prisma.orgAccess.findUnique({
+      where: {
+        unique_event_org_access: { eventId: participant.eventId, userId: req.user.id },
+      },
+    });
+    if (membership?.role !== "organizer" || access?.accessLevel !== "lead")
       return res.status(403).json({
         valid: false,
         error: "Only organizers of this event can verify entry QR codes.",

@@ -6,6 +6,7 @@ import {
   authenticate,
   authorizeEventMembership,
   authorizeOrgLead,
+  authorizeOrganizingTeam,
 } from "../middlewares/auth.js";
 
 const router = express.Router();
@@ -28,11 +29,48 @@ function normalizeAccessLevel(value, fallback = "member") {
   return value === "lead" || value === "member" ? value : fallback;
 }
 
+// A creator may have event access before joining any crew team.
+router.put(
+  "/:eventId/organizing-teams/self",
+  authenticate,
+  authorizeEventMembership(["organizer"]),
+  authorizeOrgLead(),
+  async (req, res) => {
+    const { eventId } = req.params;
+    const { id: userId, name, phone } = req.user;
+    try {
+      const member = await prisma.$transaction(async (tx) => {
+        const where = { unique_event_org_member_user: { eventId, userId } };
+        const existing = await tx.orgMember.findUnique({ where, include: { ...memberInclude, orgTeam: true } });
+        if (existing) return existing;
+        const teamName = "Organizers";
+        const team = await tx.orgTeam.upsert({
+          where: { unique_event_org_team_name: { eventId, name: teamName } },
+          create: { eventId, name: teamName },
+          update: { name: teamName },
+        });
+        return tx.orgMember.upsert({
+          where,
+          create: {
+            eventId, userId, name, phone, orgTeamId: team.id,
+            inviteKey: createInviteKey(), accessLevel: "lead",
+          },
+          update: {},
+          include: { ...memberInclude, orgTeam: true },
+        });
+      });
+      return res.json({ member });
+    } catch {
+      return res.status(500).json({ error: "Could not load your organizer profile." });
+    }
+  },
+);
+
 // Handles router.get.
 router.get(
   "/:eventId/organizing-teams",
   authenticate,
-  authorizeEventMembership(),
+  authorizeOrganizingTeam,
   async (req, res) => {
     try {
       const teams = await prisma.orgTeam.findMany({
@@ -369,15 +407,39 @@ router.delete(
   authorizeOrgLead(),
   async (req, res) => {
     try {
-      const result = await prisma.orgMember.deleteMany({
-        where: {
-          id: req.params.memberId,
-          orgTeamId: req.params.teamId,
-          eventId: req.params.eventId,
-        },
+      const { eventId, teamId, memberId } = req.params;
+      const outcome = await prisma.$transaction(async (tx) => {
+        const where = { id: memberId, orgTeamId: teamId, eventId };
+        const member = await tx.orgMember.findFirst({ where });
+        if (!member) return "missing";
+        if (member.userId === req.user.id) return "self";
+
+        const removed = await tx.orgMember.deleteMany({
+          where: { ...where, userId: member.userId },
+        });
+        if (!removed.count) return "missing";
+        if (!member.userId) return "removed";
+
+        const userId = member.userId;
+        const participant = await tx.eventParticipant.findUnique({
+          where: { unique_event_participant: { eventId, userId } },
+          select: { id: true },
+        });
+        await tx.orgAccess.deleteMany({ where: { eventId, userId } });
+        if (participant) {
+          await tx.eventMembership.updateMany({
+            where: { eventId, userId },
+            data: { role: "participant" },
+          });
+        } else {
+          await tx.eventMembership.deleteMany({ where: { eventId, userId } });
+        }
+        return "removed";
       });
-      if (!result.count)
+      if (outcome === "missing")
         return res.status(404).json({ error: "Team member not found." });
+      if (outcome === "self")
+        return res.status(409).json({ error: "You cannot remove yourself from the organizing team." });
       return res.json({ message: "Team member removed successfully." });
     } catch (error) {
       return res.status(500).json({

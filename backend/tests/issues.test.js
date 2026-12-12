@@ -41,6 +41,7 @@ async function createTestEventForUser({ userId, role = "organizer" } = {}) {
       startTime: "09:00",
       endTime: "17:00",
       memberships: userId ? { create: { userId, role } } : undefined,
+      orgAccess: userId && role === "organizer" ? { create: { userId, accessLevel: "lead" } } : undefined,
     },
   });
   createdEventIds.add(event.id);
@@ -211,4 +212,24 @@ after(async () => {
     await prisma.user.deleteMany({ where: { id: { in: [...createdUserIds] } } }).catch(() => {});
   }
   await prisma.$disconnect();
+});
+
+test("mounted issue status endpoint distinguishes mistakes from fixes", async () => {
+  const { user, token } = await createTestUser();
+  const event = await createTestEventForUser({ userId: user.id });
+  const base = `/api/events/${event.id}/issues`;
+  const auth = `Bearer ${token}`;
+  for (const status of ["Closed", "Resolved"]) {
+    const {body:{issue}} = await request(app).post(base).set("Authorization",auth)
+      .send({title:"Projector "+status,priority:"Medium"}).expect(201);
+    assert.equal(issue.status,"Open");
+    const update = (data) => request(app).patch(`${base}/${issue.id}/status`).set("Authorization",auth).send(data);
+    await update({status:"In_Progress"}).expect(200);
+    await update({status,feedback:" "}).expect(400);
+    await update({status,feedback:" checked "}).expect(200);
+    const stored = await prisma.issue.findUnique({where:{id:issue.id}});
+    assert.equal(stored.status,status);
+    assert.equal(stored.mandatoryResolutionFeedback,"checked");
+    await update({status:"In_Progress"}).expect(409);
+  }
 });

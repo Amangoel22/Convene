@@ -567,6 +567,53 @@ test("task assignment update rejects a wrong-event member", async () => {
   );
 });
 
+test("organizer without a team can share tasks and duties with another assignee", async () => {
+  const { user, token } = await createTestUser();
+  const other = await createTestUser();
+  const event = await createTestEventForUser({ userId: user.id });
+  const base = `/api/events/${event.id}`;
+  const auth = `Bearer ${token}`;
+  const self = () => request(app).put(`${base}/organizing-teams/self`).set("Authorization", auth).expect(200);
+  const organizer = (await self()).body.member;
+  assert.equal(organizer.userId, user.id);
+  assert.equal((await self()).body.member.id, organizer.id);
+  const member = await createTestMember(event.id, organizer.orgTeamId, { userId: other.user.id });
+  await prisma.eventMembership.create({ data: { eventId: event.id, userId: other.user.id, role: "participant" } });
+  await prisma.orgAccess.create({ data: { eventId: event.id, userId: other.user.id, accessLevel: "member" } });
+  const ids = [organizer.id, member.id];
+  const created = await request(app).post(`${base}/tasks`).set("Authorization", auth)
+    .send({ title: "Shared", assignedOrgMemberIds: ids }).expect(201);
+  const task = created.body.task;
+  assert.equal(task.status, "Todo");
+  assert.equal(task.additionalMembers[0].id, member.id);
+  await request(app).patch(`/api/tasks/${task.id}/status`).set("Authorization", `Bearer ${other.token}`)
+    .send({ status: "Completed" }).expect(200);
+  const edited = await request(app).patch(`/api/tasks/${task.id}`).set("Authorization", auth)
+    .send({ assignedOrgMemberIds: [member.id, organizer.id] }).expect(200);
+  assert.equal(edited.body.task.additionalMembers[0].id, organizer.id);
+  const duty = await request(app).post(`${base}/duties`).set("Authorization", auth)
+    .send({ title: "Shift", orgMemberIds: ids, startAt: "2030-01-01T04:00:00Z", endAt: "2030-01-01T05:00:00Z" }).expect(201);
+  assert.equal(duty.body.duty.assignments.length, 2);
+});
+
+test("assignment and description edits preserve the manually selected status", async () => {
+  const { user, token } = await createTestUser();
+  const event = await createTestEventForUser({ userId: user.id });
+  const team = await createTestTeam(event.id);
+  const member = await createTestMember(event.id, team.id);
+  const task = await createTestTask(event.id);
+  const edit = (data) => request(app).patch(`/api/tasks/${task.id}`)
+    .set("Authorization", `Bearer ${token}`).send(data).expect(200);
+  const assigned = await edit({ assignedOrgMemberIds: [member.id], description: "New instructions" });
+  assert.equal(assigned.body.task.status, "Todo");
+  assert.equal(assigned.body.task.description, "New instructions");
+  await edit({ status: "Completed" });
+  const cleared = await edit({ description: "" });
+  assert.equal(cleared.body.task.status, "Completed");
+  assert.equal(cleared.body.task.description, null);
+  assert.equal(cleared.body.task.assignedOrgMemberId, member.id);
+});
+
 after(async () => {
   for (const eventId of createdEventIds) {
     await prisma.event.delete({ where: { id: eventId } }).catch(() => {});

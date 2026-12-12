@@ -5,6 +5,7 @@ import {
   authenticate,
   authorizeEventMembership,
   authorizeOrgLead,
+  authorizeOrganizingTeam,
 } from "../middlewares/auth.js";
 import { createWorkbookBuffer } from "../utils/workbook.js";
 
@@ -15,6 +16,39 @@ const memberInclude = {
   },
   orgTeam: { select: { id: true, name: true } },
 };
+
+const taskInclude = {
+  orgTeam: true,
+  assignedOrgMember: { include: memberInclude },
+  additionalMembers: { include: memberInclude },
+};
+
+function assignees(task) {
+  return [task.assignedOrgMember, ...task.additionalMembers].filter(Boolean);
+}
+
+// Keep the first assignee in the original column for existing tasks and clients.
+async function resolveAssignments(body, eventId, user) {
+  const ids =
+    body.assignedOrgMemberIds ??
+    (body.assignedOrgMemberId ? [body.assignedOrgMemberId] : []);
+  if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string" || !id))
+    return null;
+  const unique = [...new Set(ids)];
+  const members = await prisma.orgMember.findMany({
+    where: { eventId, id: { in: unique } },
+  });
+  if (members.length !== unique.length) return null;
+  const first = members.find((member) => member.id === unique[0]);
+  for (const member of members) {
+    await linkMatchingSelf(member, user.id, user.phone);
+  }
+  return {
+    assignedOrgMemberId: first?.id || null,
+    orgTeamId: first?.orgTeamId || null,
+    additional: unique.slice(1).map((id) => ({ id })),
+  };
+}
 
 const TASK_WORKBOOK_HEADERS = [
   "Task ID",
@@ -54,21 +88,20 @@ async function linkMatchingSelf(member, userId, userPhone) {
 router.get(
   "/:eventId/tasks",
   authenticate,
-  authorizeEventMembership(),
+  authorizeOrganizingTeam,
   async (req, res) => {
     const { orgTeamId, status, priority } = req.query;
     try {
       const tasks = await prisma.task.findMany({
         where: {
           eventId: req.params.eventId,
-          ...(orgTeamId && { orgTeamId }),
+          ...(orgTeamId && {
+            OR: [{ orgTeamId }, { additionalMembers: { some: { orgTeamId } } }],
+          }),
           ...(status && { status }),
           ...(priority && { priority }),
         },
-        include: {
-          orgTeam: true,
-          assignedOrgMember: { include: memberInclude },
-        },
+        include: taskInclude,
         orderBy: { createdAt: "desc" },
       });
       return res.json({ tasks });
@@ -84,7 +117,7 @@ router.get(
 router.get(
   "/:eventId/tasks/export",
   authenticate,
-  authorizeEventMembership(),
+  authorizeOrganizingTeam,
   async (req, res) => {
     try {
       const event = await prisma.event.findUnique({
@@ -94,10 +127,7 @@ router.get(
       if (!event) return res.status(404).json({ error: "Event not found." });
       const tasks = await prisma.task.findMany({
         where: { eventId: req.params.eventId },
-        include: {
-          orgTeam: true,
-          assignedOrgMember: { include: { user: true } },
-        },
+        include: taskInclude,
         orderBy: { createdAt: "asc" },
       });
       const rows = tasks.map((task) => ({
@@ -105,14 +135,13 @@ router.get(
         "Task Title": task.title,
         Description: task.description || "",
         Team: task.orgTeam?.name || "",
-        "Assigned To":
-          task.assignedOrgMember?.user?.name ||
-          task.assignedOrgMember?.name ||
-          "",
-        "Assigned Phone":
-          task.assignedOrgMember?.user?.phone ||
-          task.assignedOrgMember?.phone ||
-          "",
+        "Assigned To": assignees(task)
+          .map((m) => m.name)
+          .join(", "),
+        "Assigned Phone": assignees(task)
+          .map((m) => m.phone || m.user?.phone)
+          .filter(Boolean)
+          .join(", "),
         Status: task.status === "In_Progress" ? "In Progress" : task.status,
         Priority: task.priority,
         "Due Date": task.dueAt ? task.dueAt.toISOString() : "",
@@ -145,32 +174,24 @@ router.post(
   authorizeEventMembership(["organizer"]),
   authorizeOrgLead(),
   async (req, res) => {
-    const {
-      title,
-      description,
-      orgTeamId,
-      assignedOrgMemberId,
-      priority,
-      dueAt,
-    } = req.body;
+    const { title, description, orgTeamId, priority, dueAt } = req.body;
     if (!title?.trim())
       return res.status(400).json({ error: "Task title is required." });
     const validPriorities = ["Critical", "High", "Medium", "Low"];
     if (priority !== undefined && !validPriorities.includes(priority))
       return res.status(400).json({ error: "Invalid task priority." });
     try {
-      let resolvedOrgTeamId = null;
-      if (assignedOrgMemberId) {
-        let member = await prisma.orgMember.findFirst({
-          where: { id: assignedOrgMemberId, eventId: req.params.eventId },
-        });
-        if (!member)
-          return res
-            .status(400)
-            .json({ error: "Assigned member does not belong to this event." });
-        member = await linkMatchingSelf(member, req.user.id, req.user.phone);
-        resolvedOrgTeamId = member.orgTeamId;
-      }
+      const assignment = await resolveAssignments(
+        req.body,
+        req.params.eventId,
+        req.user,
+      );
+      if (!assignment)
+        return res
+          .status(400)
+          .json({ error: "Assigned member does not belong to this event." });
+      const { assignedOrgMemberId, additional } = assignment;
+      let resolvedOrgTeamId = assignment.orgTeamId;
       if (!assignedOrgMemberId && orgTeamId) {
         const team = await prisma.orgTeam.findFirst({
           where: { id: orgTeamId, eventId: req.params.eventId },
@@ -187,16 +208,14 @@ router.post(
           title,
           description,
           orgTeamId: resolvedOrgTeamId,
-          assignedOrgMemberId: assignedOrgMemberId || null,
+          assignedOrgMemberId,
+          additionalMembers: { connect: additional },
           assignedAt: assignedOrgMemberId ? new Date() : null,
           priority: priority || "Medium",
           dueAt: dueAt ? new Date(dueAt) : null,
           lastUpdatedByName: req.user.name,
         },
-        include: {
-          orgTeam: true,
-          assignedOrgMember: { include: memberInclude },
-        },
+        include: taskInclude,
       });
       return res
         .status(201)
@@ -209,23 +228,24 @@ router.post(
   },
 );
 
+const statusMap = {
+  Todo: "Todo",
+  "In Progress": "In_Progress",
+  In_Progress: "In_Progress",
+  Blocked: "Blocked",
+  Completed: "Completed",
+};
+
 // Handles router.patch.
 router.patch("/:taskId/status", authenticate, async (req, res) => {
   const { status } = req.body;
   if (!status) return res.status(400).json({ error: "Status is required." });
-  const statusMap = {
-    Todo: "Todo",
-    "In Progress": "In_Progress",
-    In_Progress: "In_Progress",
-    Blocked: "Blocked",
-    Completed: "Completed",
-  };
   if (!statusMap[status])
     return res.status(400).json({ error: "Invalid task status." });
   try {
     const task = await prisma.task.findUnique({
       where: { id: req.params.taskId },
-      include: { assignedOrgMember: { select: { userId: true } } },
+      include: taskInclude,
     });
     if (!task) return res.status(404).json({ error: "Task not found." });
     const membership = await prisma.eventMembership.findUnique({
@@ -233,8 +253,17 @@ router.patch("/:taskId/status", authenticate, async (req, res) => {
         unique_event_user: { eventId: task.eventId, userId: req.user.id },
       },
     });
-    const isAssignedMember = task.assignedOrgMember?.userId === req.user.id;
-    if (!membership || (membership.role !== "organizer" && !isAssignedMember))
+    const isAssignedMember = assignees(task).some(
+      (member) => member.userId === req.user.id,
+    );
+    const access = await prisma.orgAccess.findUnique({
+      where: {
+        unique_event_org_access: { eventId: task.eventId, userId: req.user.id },
+      },
+    });
+    const isOrganizer =
+      membership?.role === "organizer" && access?.accessLevel === "lead";
+    if (!membership || (!isOrganizer && !(access && isAssignedMember)))
       return res.status(403).json({
         error:
           "Only the assigned member or an organizer can update task status.",
@@ -243,7 +272,7 @@ router.patch("/:taskId/status", authenticate, async (req, res) => {
     const updated = await prisma.task.update({
       where: { id: task.id },
       data: { status: prismaStatus, lastUpdatedByName: req.user.name },
-      include: { orgTeam: true, assignedOrgMember: { include: memberInclude } },
+      include: taskInclude,
     });
     return res.json({ message: "Task status updated.", task: updated });
   } catch (error) {
@@ -255,8 +284,16 @@ router.patch("/:taskId/status", authenticate, async (req, res) => {
 
 // Handles router.patch.
 router.patch("/:taskId", authenticate, async (req, res) => {
-  const { assignedOrgMemberId, priority, dueAt } = req.body;
+  const { assignedOrgMemberId, priority, dueAt, description, status } =
+    req.body;
+  if (description != null && typeof description !== "string")
+    return res.status(400).json({ error: "Description must be text." });
+  if (status !== undefined && !Object.hasOwn(statusMap, status))
+    return res.status(400).json({ error: "Invalid task status." });
   if (
+    description === undefined &&
+    status === undefined &&
+    req.body.assignedOrgMemberIds === undefined &&
     assignedOrgMemberId === undefined &&
     priority === undefined &&
     dueAt === undefined
@@ -267,6 +304,7 @@ router.patch("/:taskId", authenticate, async (req, res) => {
   try {
     const task = await prisma.task.findUnique({
       where: { id: req.params.taskId },
+      include: taskInclude,
     });
     if (!task) return res.status(404).json({ error: "Task not found." });
     const membership = await prisma.eventMembership.findUnique({
@@ -288,22 +326,36 @@ router.patch("/:taskId", authenticate, async (req, res) => {
       return res.status(403).json({
         error: "Lead organizer access is required for this event.",
       });
-    let resolvedTeamId = task.orgTeamId;
-    let resolvedMemberId = task.assignedOrgMemberId;
-    if (assignedOrgMemberId !== undefined && assignedOrgMemberId) {
-      let member = await prisma.orgMember.findFirst({
-        where: { id: assignedOrgMemberId, eventId: task.eventId },
-      });
-      if (!member)
+    const changes = {};
+    if (description !== undefined)
+      changes.description = description?.trim() || null;
+    if (status !== undefined) changes.status = statusMap[status];
+    if (
+      assignedOrgMemberId !== undefined ||
+      req.body.assignedOrgMemberIds !== undefined
+    ) {
+      const assignment = await resolveAssignments(
+        req.body,
+        task.eventId,
+        req.user,
+      );
+      if (!assignment)
         return res
           .status(400)
           .json({ error: "Assigned member does not belong to this event." });
-      member = await linkMatchingSelf(member, req.user.id, req.user.phone);
-      resolvedTeamId = member.orgTeamId;
-      resolvedMemberId = member.id;
-    } else if (assignedOrgMemberId === null || assignedOrgMemberId === "") {
-      resolvedTeamId = null;
-      resolvedMemberId = null;
+      changes.assignedOrgMemberId = assignment.assignedOrgMemberId;
+      changes.orgTeamId = assignment.orgTeamId;
+      changes.additionalMembers = { set: assignment.additional };
+      const previous = new Set(assignees(task).map((member) => member.id));
+      const added =
+        assignment.assignedOrgMemberId &&
+        (!previous.has(assignment.assignedOrgMemberId) ||
+          assignment.additional.some(({ id }) => !previous.has(id)));
+      if (added) {
+        changes.assignedAt = new Date();
+      } else if (!assignment.assignedOrgMemberId) {
+        changes.assignedAt = null;
+      }
     }
     const validPriorities = ["Critical", "High", "Medium", "Low"];
     if (priority !== undefined && !validPriorities.includes(priority))
@@ -311,20 +363,14 @@ router.patch("/:taskId", authenticate, async (req, res) => {
     const updated = await prisma.task.update({
       where: { id: task.id },
       data: {
-        assignedOrgMemberId: resolvedMemberId,
-        orgTeamId: resolvedTeamId,
-        assignedAt: resolvedMemberId
-          ? task.assignedOrgMemberId === resolvedMemberId
-            ? task.assignedAt
-            : new Date()
-          : null,
+        ...changes,
         ...(priority !== undefined ? { priority } : {}),
         ...(dueAt !== undefined
           ? { dueAt: dueAt ? new Date(dueAt) : null }
           : {}),
         lastUpdatedByName: req.user.name,
       },
-      include: { orgTeam: true, assignedOrgMember: { include: memberInclude } },
+      include: taskInclude,
     });
     return res.json({ message: "Task assignment updated.", task: updated });
   } catch (error) {

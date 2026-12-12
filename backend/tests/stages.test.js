@@ -45,9 +45,7 @@ async function createTestEventForUser({
       startTime: "09:00",
       endTime: "17:00",
       memberships: userId ? { create: { userId, role } } : undefined,
-      orgAccess: userId
-        ? { create: { userId, accessLevel } }
-        : undefined,
+      orgAccess: userId ? { create: { userId, accessLevel } } : undefined,
     },
   });
   createdEventIds.add(event.id);
@@ -172,7 +170,10 @@ test("stage creation rejects an organizer without lead access", async () => {
   const response = await request(app)
     .post(`/api/events/${event.id}/stages`)
     .set("Authorization", `Bearer ${token}`)
-    .send({ title: "Member Organizer Stage", timeWindow: "09:00 AM – 10:00 AM" });
+    .send({
+      title: "Member Organizer Stage",
+      timeWindow: "09:00 AM – 10:00 AM",
+    });
 
   assert.equal(response.statusCode, 403);
   assert.equal(
@@ -218,12 +219,10 @@ test("lead organizer can create a stage", async () => {
 test("stage update rejects an unauthenticated request", async () => {
   const event = await createTestEventForUser();
   const stage = await createTestStage(event.id);
-  const response = await request(app)
-    .patch(`/api/stages/${stage.id}`)
-    .send({
-      title: "Updated Stage",
-      timeWindow: "10:00 AM – 11:00 AM",
-    });
+  const response = await request(app).patch(`/api/stages/${stage.id}`).send({
+    title: "Updated Stage",
+    timeWindow: "10:00 AM – 11:00 AM",
+  });
 
   assert.equal(response.statusCode, 401);
   assert.ok(response.body.error);
@@ -333,7 +332,43 @@ test("lead organizer can update a stage", async () => {
   assert.equal(response.body.message, "Stage updated successfully.");
   assert.equal(response.body.stage.title, "Updated Stage");
   assert.equal(response.body.stage.location, "Updated Hall");
-  assert.equal(response.body.stage.status, "LIVE");
+  assert.equal(response.body.stage.status, "Upcoming");
+});
+
+test("stage writes reject a different event's organizing team and reversed times", async () => {
+  const { user, token } = await createTestUser();
+  const event = await createTestEventForUser({ userId: user.id });
+  const other = await createTestEventForUser({ userId: user.id });
+  const team = await prisma.orgTeam.create({
+    data: { eventId: other.id, name: "Other team" },
+  });
+  const stage = await createTestStage(event.id);
+  const auth = `Bearer ${token}`;
+  const data = {
+    title: "Changed",
+    startAt: stage.startAt,
+    endAt: stage.endAt,
+    orgTeamId: team.id,
+  };
+  await request(app)
+    .post(`/api/events/${event.id}/stages`)
+    .set("Authorization", auth)
+    .send(data)
+    .expect(400);
+  await request(app)
+    .patch(`/api/stages/${stage.id}`)
+    .set("Authorization", auth)
+    .send(data)
+    .expect(400);
+  await request(app)
+    .patch(`/api/stages/${stage.id}`)
+    .set("Authorization", auth)
+    .send({ title: "Reversed", startAt: stage.endAt, endAt: stage.startAt })
+    .expect(400);
+  assert.deepEqual(
+    await prisma.stage.findUnique({ where: { id: stage.id } }),
+    stage,
+  );
 });
 
 after(async () => {

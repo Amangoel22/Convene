@@ -1,7 +1,11 @@
 // Purpose: issueRoutes lets event members report and close operational issues.
 import express from "express";
 import { prisma } from "../config/prisma.js";
-import { authenticate, authorizeEventMembership } from "../middlewares/auth.js";
+import {
+  authenticate,
+  authorizeEventMembership,
+  authorizeOrgLead,
+} from "../middlewares/auth.js";
 
 const router = express.Router();
 const issueInclude = {
@@ -65,6 +69,7 @@ router.post(
           eventId: req.params.eventId,
           title: title.trim(),
           priority,
+          status: "Open",
           description: description?.trim() || null,
           reporterUserId: req.user.id,
         },
@@ -79,36 +84,61 @@ router.post(
   },
 );
 
-// Closes an issue for any authenticated member of the same event.
+// Legacy /close requests record a fix. New clients send an explicit outcome.
 router.patch(
-  "/:eventId/issues/:issueId/close",
+  ["/:eventId/issues/:issueId/status", "/:eventId/issues/:issueId/close"],
   authenticate,
-  authorizeEventMembership(),
+  authorizeEventMembership(["organizer"]),
+  authorizeOrgLead(),
   async (req, res) => {
-    const feedback = req.body.feedback?.trim();
-    if (!feedback)
+    const status = req.path.endsWith("/close") ? "Resolved" : req.body?.status;
+    if (!["In_Progress", "Resolved", "Closed"].includes(status))
+      return res.status(400).json({ error: "Invalid issue status." });
+    const starting = status === "In_Progress";
+    const feedback =
+      typeof req.body?.feedback === "string" ? req.body.feedback.trim() : "";
+    if (!starting && !feedback)
       return res
         .status(400)
-        .json({ error: "Resolution feedback is required." });
+        .json({
+          error:
+            status === "Closed"
+              ? "A reason for closing is required."
+              : "Resolution feedback is required.",
+        });
+    const where = { id: req.params.issueId, eventId: req.params.eventId };
     try {
-      const issue = await prisma.issue.findFirst({
-        where: { id: req.params.issueId, eventId: req.params.eventId },
-      });
+      const issue = await prisma.issue.findFirst({ where });
       if (!issue) return res.status(404).json({ error: "Issue not found." });
+      if (
+        issue.status !== "Open" &&
+        (starting || issue.status !== "In_Progress")
+      )
+        return res
+          .status(409)
+          .json({
+            error: "Issue status changed. Refresh to see the latest status.",
+          });
       const updated = await prisma.issue.update({
-        where: { id: issue.id },
-        data: {
-          status: "Resolved",
-          mandatoryResolutionFeedback: feedback,
-          resolvedAt: new Date(),
-        },
+        where: { ...where, status: issue.status },
+        data: starting
+          ? { status }
+          : {
+              status,
+              mandatoryResolutionFeedback: feedback,
+              resolvedAt: new Date(),
+            },
         include: issueInclude,
       });
       return res.json({ issue: updated });
     } catch (error) {
-      return res
-        .status(500)
-        .json({ error: "Failed to close issue.", details: error.message });
+      if (error.code === "P2025")
+        return res
+          .status(409)
+          .json({
+            error: "Issue status changed. Refresh to see the latest status.",
+          });
+      return res.status(500).json({ error: "Failed to update issue." });
     }
   },
 );

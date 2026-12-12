@@ -44,12 +44,8 @@ async function createTestEvent({
       endDate: new Date("2030-01-01T00:00:00.000Z"),
       startTime: "09:00",
       endTime: "17:00",
-      memberships: userId
-        ? { create: { userId, role } }
-        : undefined,
-      orgAccess: userId
-        ? { create: { userId, accessLevel } }
-        : undefined,
+      memberships: userId ? { create: { userId, role } } : undefined,
+      orgAccess: userId ? { create: { userId, accessLevel } } : undefined,
     },
   });
   createdEventIds.add(event.id);
@@ -117,7 +113,7 @@ test("event creation rejects an unauthenticated request", async () => {
   const response = await request(app)
     .post("/api/events")
     .send({ name: "Unauthorized Event" });
-    // .set("Authorization", `Bearer ${token}`) not sent here to simulate unauthenticated request
+  // .set("Authorization", `Bearer ${token}`) not sent here to simulate unauthenticated request
 
   assert.equal(response.statusCode, 401);
   assert.ok(response.body.error);
@@ -253,6 +249,63 @@ test("event detail denies an inaccessible nonexistent event ID", async () => {
 
   assert.equal(response.statusCode, 403);
   assert.equal(response.body.error, "Access denied for this event.");
+});
+
+test("onboarding retains stage dates and event venues without template progress", async () => {
+  const { token } = await createTestUser();
+  const auth = `Bearer ${token}`;
+  const stages = [
+    {
+      title: "Doors",
+      startAt: "2030-01-01T02:30:00.000Z",
+      endAt: "2030-01-01T04:00:00.000Z",
+      location: "Lobby",
+      status: "Completed",
+    },
+    {
+      title: "Talk",
+      startAt: "2030-01-02T05:00:00.000Z",
+      endAt: "2030-01-02T06:00:00.000Z",
+      location: "Main Hall",
+      status: "LIVE",
+    },
+    { title: "Exit", timeWindow: "04:30 PM – 05:00 PM", location: "Lobby" },
+  ];
+  const { body } = await request(app)
+    .post("/api/events")
+    .set("Authorization", auth)
+    .send({
+      name: "Future conference",
+      type: "Conference",
+      startDate: "2030-01-01",
+      endDate: "2030-01-02",
+      startTime: "08:00",
+      endTime: "18:00",
+      stages,
+    })
+    .expect(201);
+  createdEventIds.add(body.event.id);
+  const refreshed = (
+    await request(app).get("/api/events").set("Authorization", auth).expect(200)
+  ).body.events[0];
+  for (const event of [body.event, refreshed]) {
+    assert.equal(event.venues.length, 2);
+    assert.equal(event.stages[0].venueId, event.stages[2].venueId);
+    assert.deepEqual(
+      event.stages.map((s) => s.venue.name),
+      ["Lobby", "Main Hall", "Lobby"],
+    );
+    assert.deepEqual(
+      event.stages.map((s) => s.status),
+      ["Upcoming", "Upcoming", "Upcoming"],
+    );
+    for (const index of [0, 1]) {
+      assert.equal(event.stages[index].startAt, stages[index].startAt);
+      assert.equal(event.stages[index].endAt, stages[index].endAt);
+    }
+    assert.equal(new Date(event.stages[2].startAt).getUTCHours(), 11);
+    assert.equal(new Date(event.stages[2].startAt).getUTCMinutes(), 0);
+  }
 });
 
 after(async () => {

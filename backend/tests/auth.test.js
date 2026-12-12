@@ -201,6 +201,40 @@ test("registration accepts a valid invite", async () => {
   assert.equal(membership.role, "organizer");
 });
 
+test("an invited crew member can open the organizing workspace without lead access", async () => {
+  const { event, member } = await createTestEventWithInvite();
+  const { body } = await request(app)
+    .post("/api/auth/register")
+    .send({
+      name: "Crew Member",
+      email: `${uniqueValue("crew")}@example.com`,
+      password: "password123",
+      phone: member.phone,
+      inviteKey: member.inviteKey,
+    })
+    .expect(201);
+  createdUserIds.add(body.user.id);
+  const auth = `Bearer ${body.token}`;
+  const get = (path) => request(app).get(path).set("Authorization", auth);
+  const list = await get("/api/events").expect(200);
+  assert.equal(list.body.events[0].isOrganizingTeam, true);
+  assert.equal(list.body.events[0].accessLevel, "member");
+  const detail = await get(`/api/events/${event.id}`).expect(200);
+  assert.deepEqual(detail.body.event.participants, []);
+  await get(`/api/participants/${event.id}/participants`).expect(200);
+  await get(`/api/events/${event.id}/organizing-teams`).expect(200);
+  await get(`/api/events/${event.id}/tasks`).expect(200);
+  await get(`/api/events/${event.id}/duties`).expect(200);
+  await request(app)
+    .post(`/api/events/${event.id}/organizing-teams`)
+    .set("Authorization", auth)
+    .send({ name: "Lead only" })
+    .expect(403);
+
+  await prisma.orgAccess.deleteMany({ where: { eventId: event.id } });
+  await get(`/api/participants/${event.id}/participants`).expect(403);
+});
+
 // API: POST /api/auth/register — rejects an invite that has already been used.
 test("registration rejects an already-used invite key", async () => {
   const { user } = await createTestUser();

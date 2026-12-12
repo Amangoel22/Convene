@@ -1,5 +1,6 @@
 // Purpose: stageRoutes implements this source module.
 import express from "express";
+import { stageTimes } from "../utils/schedule.js";
 import { prisma } from "../config/prisma.js";
 import {
   authenticate,
@@ -9,22 +10,15 @@ import {
 
 const router = express.Router();
 
-// Handles parseTimeWindow.
-function parseTimeWindow(eventDate, timeWindow) {
-  const [start, end] = String(timeWindow || "09:00 AM – 10:00 AM")
-    .split(/[–—-]/)
-    .map((v) => v.trim());
-  const parse = (value) => {
-    const match = value.match(/(\d{1,2}):(\d{2})\s*(AM|PM)/i);
-    if (!match) return new Date(eventDate);
-    let hour = Number(match[1]);
-    if (match[3].toUpperCase() === "PM" && hour !== 12) hour += 12;
-    if (match[3].toUpperCase() === "AM" && hour === 12) hour = 0;
-    const date = new Date(eventDate);
-    date.setHours(hour, Number(match[2]), 0, 0);
-    return date;
-  };
-  return { startAt: parse(start), endAt: parse(end) };
+async function validateTeam(eventId, orgTeamId) {
+  if (!orgTeamId) return;
+  if (
+    !(await prisma.orgTeam.findFirst({ where: { id: orgTeamId, eventId } }))
+  ) {
+    const error = new Error("Team does not belong to this event.");
+    error.statusCode = 400;
+    throw error;
+  }
 }
 
 // Handles serializeStage.
@@ -108,9 +102,8 @@ router.post(
         where: { id: req.params.eventId },
         select: { startDate: true },
       });
-      const parsed = timeWindow
-        ? parseTimeWindow(event.startDate, timeWindow)
-        : { startAt: new Date(startAt), endAt: new Date(endAt) };
+      const parsed = stageTimes(req.body, event.startDate);
+      await validateTeam(req.params.eventId, orgTeamId);
       const venue = await resolveVenue(req.params.eventId, venueId, location);
       const stage = await prisma.stage.create({
         data: {
@@ -124,7 +117,7 @@ router.post(
           startAt: parsed.startAt,
           endAt: parsed.endAt,
           ...(venue && { venueId: venue }),
-          ...(orgTeamId && { orgTeam: { connect: { id: orgTeamId } } }),
+          orgTeamId: orgTeamId || null,
         },
         include: { venue: true },
       });
@@ -133,6 +126,8 @@ router.post(
         stage: serializeStage(stage),
       });
     } catch (error) {
+      if (error.statusCode === 400)
+        return res.status(400).json({ error: error.message });
       return res
         .status(500)
         .json({ error: "Failed to create stage.", details: error.message });
@@ -187,27 +182,22 @@ router.patch("/:stageId", authenticate, async (req, res) => {
       where: { id: existing.eventId },
       select: { startDate: true },
     });
-    const schedule = timeWindow
-      ? parseTimeWindow(event.startDate, timeWindow)
-      : {};
+    const schedule = stageTimes(req.body, event.startDate);
+    await validateTeam(existing.eventId, orgTeamId);
     const venue =
       venueId || location
         ? await resolveVenue(existing.eventId, venueId, location)
-        : undefined;
+        : location === ""
+          ? null
+          : undefined;
     const stage = await prisma.stage.update({
       where: { id: existing.id },
       data: {
-        ...(title && { title }),
-        ...(startAt && { startAt: new Date(startAt) }),
-        ...(endAt && { endAt: new Date(endAt) }),
+        title: title.trim(),
         ...schedule,
-        ...(venue && { venueId: venue }),
-        ...(orgTeamId !== undefined && {
-          orgTeam: orgTeamId
-            ? { connect: { id: orgTeamId } }
-            : { disconnect: true },
-        }),
-        ...(status && { status }),
+        venueId: venue,
+        orgTeamId,
+        status: schedule.startAt > new Date() ? "Upcoming" : status,
       },
       include: { venue: true },
     });

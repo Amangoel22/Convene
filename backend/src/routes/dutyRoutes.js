@@ -5,6 +5,7 @@ import {
   authenticate,
   authorizeEventMembership,
   authorizeOrgLead,
+  authorizeOrganizingTeam,
 } from "../middlewares/auth.js";
 
 const router = express.Router();
@@ -38,7 +39,7 @@ const dutyInclude = {
 router.get(
   "/:eventId/duties",
   authenticate,
-  authorizeEventMembership(["organizer"]),
+  authorizeOrganizingTeam,
   async (req, res) => {
     try {
       const duties = await prisma.duty.findMany({

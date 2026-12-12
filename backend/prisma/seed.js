@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 
@@ -31,6 +32,17 @@ const MEMBER_NAMES = [
 
 // Seeds the database with initial development data.
 async function main() {
+  const password = process.env.SEED_ORGANIZER_PASSWORD;
+  if (
+    process.env.NODE_ENV === "production" ||
+    !password ||
+    password.trim().length < 15 ||
+    Buffer.byteLength(password) > 72
+  )
+    throw new Error(
+      "Development only. Set SEED_ORGANIZER_PASSWORD (15 characters minimum, 72 bytes maximum).",
+    );
+  const passwordHash = await bcrypt.hash(password, 10);
   console.log("🌱 Starting Convene Database Seeding...");
 
   // 1. Clear existing data in correct dependency order
@@ -51,9 +63,6 @@ async function main() {
   await prisma.user.deleteMany();
 
   console.log("🧹 Cleaned old database records.");
-
-  // Password hash for Aman (password: 12345678)
-  const passwordHash = await bcrypt.hash("12345678", 10);
 
   // 2. Create Single Main Organizer User: Aman
   const userAman = await prisma.user.create({
@@ -127,6 +136,8 @@ async function main() {
       userId: userAman.id,
       name: userAman.name,
       phone: userAman.phone,
+      inviteKey: randomBytes(5).toString("hex").toUpperCase(),
+      accessLevel: "lead",
     },
   });
 
@@ -171,7 +182,7 @@ async function main() {
         data: {
           name,
           email,
-          passwordHash,
+          passwordHash: "disabled",
           phone,
           avatarUrl: `https://images.unsplash.com/photo-${1500000000000 + (tIdx * 4 + mIdx) * 1000}?w=150`,
         },
@@ -287,14 +298,19 @@ async function main() {
   });
 
   await prisma.dutyAssignment.create({
-    data: { eventId: event1.id, dutyId: duty1.id, userId: userAman.id },
+    data: {
+      eventId: event1.id,
+      dutyId: duty1.id,
+      orgMemberId: orgMemberAman.id,
+      userId: userAman.id,
+    },
   });
 
   console.log("\n✅ Database Seeding Complete!");
   console.log("-------------------------------------------------------");
   console.log("Organizer Login Credentials:");
   console.log("  Email:    aman@gmail.com");
-  console.log("  Password: 12345678");
+
   console.log("  Phone:    9999999999");
   console.log("-------------------------------------------------------");
 }

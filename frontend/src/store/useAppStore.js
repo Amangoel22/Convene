@@ -6,6 +6,8 @@ import {
 } from "@/constants/conveneTheme";
 import { STORAGE_KEYS } from "@/constants/storage";
 
+if (typeof window !== "undefined")
+  localStorage.removeItem(STORAGE_KEYS.authToken);
 export const initialEvents = [];
 
 // Keeps the legacy store field stable while the product uses one unified visual system.
@@ -13,7 +15,7 @@ const getInitialTheme = () => "convene";
 
 export const useAppStore = create((set) => ({
   currentUser: null,
-  token: null,
+
   sidebarExpanded: true,
   theme: getInitialTheme(),
   themePalette: getInitialConveneTheme(),
@@ -23,12 +25,12 @@ export const useAppStore = create((set) => ({
   activeEvent: null,
   hasOnboarded: false,
 
-  setUserSession: (user, token) => set({ currentUser: user, token }),
+  setUserSession: (user) => set({ currentUser: user }),
   clearSession: () => {
     localStorage.removeItem(STORAGE_KEYS.authToken);
     set({
       currentUser: null,
-      token: null,
+
       events: [],
       eventsHydrated: false,
       activeEvent: null,

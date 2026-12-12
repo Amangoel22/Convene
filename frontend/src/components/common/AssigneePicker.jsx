@@ -1,7 +1,7 @@
+import { apiFetch } from "@/lib/api";
 import { useState } from "react";
 import { useAppStore } from "@/store/useAppStore";
 import { getApiBase } from "@/lib/api";
-import { STORAGE_KEYS } from "@/constants/storage";
 
 export function AssigneePicker({
   members,
@@ -39,13 +39,10 @@ export function AssigneePicker({
     setBusy(true);
     setError("");
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${getApiBase()}/events/${eventId}/organizing-teams/self`,
         {
           method: "PUT",
-          headers: {
-            Authorization: `Bearer ${localStorage.getItem(STORAGE_KEYS.authToken)}`,
-          },
         },
       );
       if (!response.ok)

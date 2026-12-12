@@ -22,7 +22,10 @@ test("issue workflow honours event access and preserves each final outcome", asy
   const auth = "Bearer " + token;
   let record;
   let accessLevel = "lead";
-  t.mock.method(prisma.user, "findUnique", async () => ({ id: "user" }));
+  t.mock.method(prisma.user, "findUnique", async () => ({
+    id: "user",
+    sessionVersion: 0,
+  }));
   t.mock.method(prisma.eventMembership, "findUnique", async () => ({
     role: "organizer",
   }));

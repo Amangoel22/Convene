@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/api";
 // Purpose: LoginPage implements this source module.
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -5,7 +6,6 @@ import { useAppStore } from "@/store/useAppStore";
 import { GlassButton } from "@/components/glass/GlassButton";
 import { ConveneMark } from "@/components/brand/ConveneMark";
 import { getApiBase } from "@/lib/api";
-import { STORAGE_KEYS } from "@/constants/storage";
 import {
   LogIn,
   UserPlus,
@@ -56,7 +56,7 @@ export function LoginPage() {
       : { email: loginEmail, password: loginPassword };
 
     try {
-      const res = await fetch(endpoint, {
+      const res = await apiFetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -85,12 +85,12 @@ export function LoginPage() {
         throw new Error(data.error || "Authentication failed.");
       }
 
-      // Store JWT Token & update global user state
-      localStorage.setItem(STORAGE_KEYS.authToken, data.token);
-      if (setUserSession) setUserSession(data.user, data.token);
+      setUserSession(data.user);
 
       // ProtectedRoute loads the user's organizing events once after login.
-      navigate(isRegister && !data.joinedEventId ? "/onboarding" : "/dashboard");
+      navigate(
+        isRegister && !data.joinedEventId ? "/onboarding" : "/dashboard",
+      );
     } catch (err) {
       setError(err.message);
     } finally {
@@ -251,7 +251,8 @@ export function LoginPage() {
                   <input
                     type="password"
                     required
-                    placeholder="••••••••"
+                    minLength={15}
+                    placeholder="At least 15 characters"
                     value={regPassword}
                     onChange={(e) => setRegPassword(e.target.value)}
                     className="h-10 w-full rounded-full field-token border border-token px-4 type-xs weight-semibold text-token-primary outline-none placeholder:text-token-muted"

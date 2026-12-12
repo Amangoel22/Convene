@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/api";
 // Purpose: RunOfShowPage implements this source module.
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -31,7 +32,6 @@ import {
   localDateInput,
   indiaClock,
 } from "@/lib/utils";
-import { STORAGE_KEYS } from "@/constants/storage";
 
 const statusStyles = {
   LIVE: "bg-token-success/10 text-token-success",
@@ -70,16 +70,19 @@ function formatStageSchedule(stage) {
   if (!start || Number.isNaN(start.getTime()))
     return stage.timeWindow || "Schedule not set";
 
-  const dateOptions = { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" };
+  const dateOptions = {
+    timeZone: "Asia/Kolkata",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  };
   const startDate = start.toLocaleDateString("en-IN", dateOptions);
   const endDate =
     end && !Number.isNaN(end.getTime())
       ? end.toLocaleDateString("en-IN", dateOptions)
       : startDate;
   const dateRange =
-    end && startDate !== endDate
-      ? `${startDate} – ${endDate}`
-      : startDate;
+    end && startDate !== endDate ? `${startDate} – ${endDate}` : startDate;
   const startTime = formatDisplayTime(start);
   const endTime =
     end && !Number.isNaN(end.getTime()) ? formatDisplayTime(end) : "—";
@@ -467,7 +470,7 @@ export function RunOfShowPage() {
   }, [search, statusFilter, stages]);
 
   const handleSaveStage = async ({ id, ...data }) => {
-    const response = await fetch(
+    const response = await apiFetch(
       id
         ? `${API_BASE}/stages/${id}`
         : `${API_BASE}/events/${activeEvent.id}/stages`,
@@ -475,7 +478,6 @@ export function RunOfShowPage() {
         method: id ? "PATCH" : "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${localStorage.getItem(STORAGE_KEYS.authToken)}`,
         },
         body: JSON.stringify(data),
       },
@@ -519,7 +521,8 @@ export function RunOfShowPage() {
             {(() => {
               const startDate = localDateTime(activeEvent?.startDate, "00:00");
               const endDate = localDateTime(activeEvent?.endDate, "00:00");
-              const dateOptions = { timeZone: "Asia/Kolkata",
+              const dateOptions = {
+                timeZone: "Asia/Kolkata",
                 day: "numeric",
                 month: "short",
                 year: "numeric",
@@ -531,9 +534,7 @@ export function RunOfShowPage() {
                 ? endDate.toLocaleDateString("en-IN", dateOptions)
                 : startLabel;
               const dateRange =
-                startDate &&
-                endDate &&
-                startLabel !== endLabel
+                startDate && endDate && startLabel !== endLabel
                   ? `${startLabel} – ${endLabel}`
                   : startLabel;
               return dateRange;

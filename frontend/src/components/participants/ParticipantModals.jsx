@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/api";
 // Purpose: ParticipantModals implements this source module.
 import { FileUp, Plus, Upload, X } from "lucide-react";
 import { useRef, useState } from "react";
@@ -6,7 +7,6 @@ import { GlassModal } from "@/components/glass/GlassModal";
 import { cn } from "@/lib/utils";
 
 import { getApiBase } from "@/lib/api";
-import { STORAGE_KEYS } from "@/constants/storage";
 const API_BASE = getApiBase();
 const MAX_IMPORT_SIZE = 5 * 1024 * 1024;
 
@@ -375,13 +375,11 @@ export function ImportModal({ open, onClose, eventId, onImported }) {
     try {
       const form = new FormData();
       form.append("file", file);
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_BASE}/participants/${eventId}/participants/import`,
         {
           method: "POST",
-          headers: {
-            Authorization: `Bearer ${localStorage.getItem(STORAGE_KEYS.authToken)}`,
-          },
+
           body: form,
         },
       );

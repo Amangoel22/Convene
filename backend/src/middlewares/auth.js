@@ -1,17 +1,24 @@
 // Purpose: auth implements this source module.
 import { organizingEventIds } from "../utils/organizingTeam.js";
-import { verifyToken } from "../utils/auth.js";
+import { sessionCookie, verifyToken } from "../utils/auth.js";
 import { prisma } from "../config/prisma.js";
 
 // Handles authenticate.
 export async function authenticate(req, res, next) {
   const authHeader = req.headers.authorization;
-  if (!authHeader?.startsWith("Bearer "))
+  const cookie = sessionCookie(req);
+  if (cookie && authHeader)
+    return res.status(400).json({ error: "Conflicting credentials." });
+  if (
+    !cookie &&
+    (process.env.NODE_ENV === "production" ||
+      !authHeader?.startsWith("Bearer "))
+  )
     return res
       .status(401)
       .json({ error: "Access denied. Authentication token missing." });
-  const decoded = verifyToken(authHeader.slice(7));
-  if (!decoded?.userId)
+  const decoded = verifyToken(cookie || authHeader.slice(7));
+  if (!decoded?.userId || !Number.isInteger(decoded.version))
     return res
       .status(401)
       .json({ error: "Invalid or expired authentication token." });
@@ -20,6 +27,7 @@ export async function authenticate(req, res, next) {
       where: { id: decoded.userId },
       select: {
         id: true,
+        sessionVersion: true,
         name: true,
         email: true,
         phone: true,
@@ -28,7 +36,11 @@ export async function authenticate(req, res, next) {
     });
     if (!user)
       return res.status(404).json({ error: "User account not found." });
-    req.user = user;
+    if (decoded.version !== user.sessionVersion)
+      return res.status(401).json({ error: "Session expired." });
+    const { sessionVersion, ...profile } = user;
+    req.sessionVersion = sessionVersion;
+    req.user = profile;
     next();
   } catch (error) {
     return res

@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/api";
 // Purpose: SettingsPage implements this source module.
 import { PageTitle } from "@/components/ui/PageTitle";
 import { ThemePicker } from "@/components/ui/ThemePicker";
@@ -22,9 +23,7 @@ function savePreference(key, value) {
 
 // Renders account and local preference controls.
 export function SettingsPage() {
-  const token =
-    useAppStore((state) => state.token) ||
-    localStorage.getItem(STORAGE_KEYS.authToken);
+  const signedIn = useAppStore((state) => Boolean(state.currentUser));
   const [notifications, setNotifications] = useState(
     () => readPreference(STORAGE_KEYS.notifications, "true") === "true",
   );
@@ -73,11 +72,10 @@ export function SettingsPage() {
     }
     setPasswordState({ saving: true, error: "", success: "" });
     try {
-      const response = await fetch(`${API_BASE}/auth/password`, {
+      const response = await apiFetch(`${API_BASE}/auth/password`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           currentPassword: passwordForm.currentPassword,
@@ -196,7 +194,7 @@ export function SettingsPage() {
                   }
                   className="field-token w-full rounded-xl border border-token px-3 py-2 type-sm text-token-primary outline-none"
                   required
-                  minLength={field === "currentPassword" ? undefined : 8}
+                  minLength={field === "currentPassword" ? undefined : 15}
                 />
               </label>
             ))}
@@ -216,7 +214,7 @@ export function SettingsPage() {
             </p>
             <button
               type="submit"
-              disabled={passwordState.saving || !token}
+              disabled={passwordState.saving || !signedIn}
               className="accent-button-token rounded-full px-4 py-2 type-xs weight-bold disabled:cursor-not-allowed disabled:opacity-60"
             >
               {passwordState.saving ? "Updating..." : "Update password"}

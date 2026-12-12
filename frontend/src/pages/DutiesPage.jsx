@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/api";
 import { useSearchParams } from "react-router-dom";
 import { notify } from "@/lib/notify";
 import { AssigneeStack } from "@/components/common/AssigneeStack";
@@ -21,7 +22,6 @@ import {
 import { PageTitle } from "@/components/ui/PageTitle";
 
 import { getApiBase } from "@/lib/api";
-import { STORAGE_KEYS } from "@/constants/storage";
 const API_BASE = getApiBase();
 
 // Builds compact initials for member avatars.
@@ -118,14 +118,10 @@ export function DutiesPage() {
     }
     setLoading(true);
     setError("");
-    const token = localStorage.getItem(STORAGE_KEYS.authToken);
     try {
-      const headers = { Authorization: `Bearer ${token}` };
       const [dutiesResponse, teamsResponse] = await Promise.all([
-        fetch(`${API_BASE}/events/${activeEvent.id}/duties`, { headers }),
-        fetch(`${API_BASE}/events/${activeEvent.id}/organizing-teams`, {
-          headers,
-        }),
+        apiFetch(`${API_BASE}/events/${activeEvent.id}/duties`),
+        apiFetch(`${API_BASE}/events/${activeEvent.id}/organizing-teams`),
       ]);
       if (!dutiesResponse.ok) throw new Error("Failed to load duties.");
       if (!teamsResponse.ok) throw new Error("Failed to load team members.");
@@ -212,13 +208,12 @@ export function DutiesPage() {
     setSaving(true);
     setError("");
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_BASE}/events/${activeEvent.id}/duties`,
         {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${localStorage.getItem(STORAGE_KEYS.authToken)}`,
           },
           body: JSON.stringify({
             title: newTitle.trim(),
@@ -274,13 +269,12 @@ export function DutiesPage() {
       return setError("Duty end time must be after its start time.");
     setSaving(true);
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_BASE}/events/${activeEvent.id}/duties/${viewingDuty.id}`,
         {
           method: "PATCH",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${localStorage.getItem(STORAGE_KEYS.authToken)}`,
           },
           body: JSON.stringify({
             title: newTitle.trim(),

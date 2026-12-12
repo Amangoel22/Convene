@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/api";
 import { AssigneeStack } from "@/components/common/AssigneeStack";
 import { notify } from "@/lib/notify";
 import { localDateInput } from "@/lib/utils";
@@ -33,7 +34,6 @@ import { useAppStore } from "@/store/useAppStore";
 
 const statuses = ["All Statuses", "Todo", "In Progress", "Completed"];
 import { getApiBase } from "@/lib/api";
-import { STORAGE_KEYS } from "@/constants/storage";
 const API_BASE = getApiBase();
 
 // Normalizes a persisted task for display.
@@ -601,22 +601,19 @@ export function TasksPage() {
       if (eventsHydrated) setLoading(false);
       return;
     }
-    const token = localStorage.getItem(STORAGE_KEYS.authToken);
-    const headers = { Authorization: `Bearer ${token}` };
+
     setLoading(true);
     Promise.all([
-      fetch(`${API_BASE}/events/${activeEvent.id}/tasks`, { headers }).then(
+      apiFetch(`${API_BASE}/events/${activeEvent.id}/tasks`).then((res) =>
+        res.ok
+          ? res.json()
+          : Promise.reject(new Error("Failed to fetch tasks.")),
+      ),
+      apiFetch(`${API_BASE}/events/${activeEvent.id}/organizing-teams`).then(
         (res) =>
           res.ok
             ? res.json()
-            : Promise.reject(new Error("Failed to fetch tasks.")),
-      ),
-      fetch(`${API_BASE}/events/${activeEvent.id}/organizing-teams`, {
-        headers,
-      }).then((res) =>
-        res.ok
-          ? res.json()
-          : Promise.reject(new Error("Failed to fetch organizing teams.")),
+            : Promise.reject(new Error("Failed to fetch organizing teams.")),
       ),
     ])
       .then(([taskData, teamData]) => {
@@ -769,10 +766,8 @@ export function TasksPage() {
   const handleUpdateTask = async (updatedTask) => {
     if (eventIsComplete) return;
     const existingTask = tasksList.find((task) => task.id === updatedTask.id);
-    const token = localStorage.getItem(STORAGE_KEYS.authToken);
     const headers = {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
     };
     const patch = {};
     if (updatedTask.status !== existingTask.status)
@@ -790,7 +785,7 @@ export function TasksPage() {
     }
     if (!Object.keys(patch).length) return true;
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         `${API_BASE}/tasks/${updatedTask.id}${isLead ? "" : "/status"}`,
         {
           method: "PATCH",
@@ -814,12 +809,10 @@ export function TasksPage() {
 
   const handleCreateTask = async (newTask) => {
     if (!activeEvent?.id || eventIsComplete) return;
-    const token = localStorage.getItem(STORAGE_KEYS.authToken);
-    const res = await fetch(`${API_BASE}/events/${activeEvent.id}/tasks`, {
+    const res = await apiFetch(`${API_BASE}/events/${activeEvent.id}/tasks`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify(newTask),
     });
@@ -837,13 +830,9 @@ export function TasksPage() {
   // Purpose: download the current event task register for reporting and handoff.
   const handleExport = async () => {
     if (!activeEvent?.id) return;
-    const response = await fetch(
+    const response = await apiFetch(
       `${API_BASE}/events/${activeEvent.id}/tasks/export`,
-      {
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem(STORAGE_KEYS.authToken)}`,
-        },
-      },
+      {},
     );
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));

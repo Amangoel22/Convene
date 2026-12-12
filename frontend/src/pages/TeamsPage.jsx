@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/api";
 import { notify } from "@/lib/notify";
 // Purpose: TeamsPage implements this source module.
 import { AnimatePresence, motion } from "framer-motion";
@@ -35,7 +36,6 @@ import { UserAvatar } from "@/components/ui/UserAvatar";
 import { useAppStore } from "@/store/useAppStore";
 
 import { getApiBase } from "@/lib/api";
-import { STORAGE_KEYS } from "@/constants/storage";
 const API_BASE = getApiBase();
 
 // Normalizes an organizing team for display.
@@ -833,10 +833,7 @@ export function TeamsPage() {
       return;
     }
     setLoading(true);
-    const token = localStorage.getItem(STORAGE_KEYS.authToken);
-    fetch(`${API_BASE}/events/${activeEvent.id}/organizing-teams`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
+    apiFetch(`${API_BASE}/events/${activeEvent.id}/organizing-teams`)
       .then((res) => res.json().then((data) => ({ ok: res.ok, data })))
       .then(({ ok, data }) => {
         if (ok) setTeams((data.teams || []).map(formatTeam));
@@ -874,14 +871,12 @@ export function TeamsPage() {
       setError("No active event selected.");
       return false;
     }
-    const token = localStorage.getItem(STORAGE_KEYS.authToken);
-    const res = await fetch(
+    const res = await apiFetch(
       `${API_BASE}/events/${activeEvent.id}/organizing-teams`,
       {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           name: newTeam.name,
@@ -909,14 +904,12 @@ export function TeamsPage() {
   };
 
   const handleSaveNewMember = async ({ name, phone, role, accessLevel }) => {
-    const token = localStorage.getItem(STORAGE_KEYS.authToken);
-    const res = await fetch(
+    const res = await apiFetch(
       `${API_BASE}/events/${activeEvent.id}/organizing-teams/${addingMember.orgTeamId}/members`,
       {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ name, phone, role, accessLevel }),
       },
@@ -939,10 +932,9 @@ export function TeamsPage() {
 
   const handleRemoveMember = async (member) => {
     setRemoving(null);
-    const token = localStorage.getItem(STORAGE_KEYS.authToken);
-    const res = await fetch(
+    const res = await apiFetch(
       `${API_BASE}/events/${activeEvent.id}/organizing-teams/${selectedTeam.id}/members/${member.id}`,
-      { method: "DELETE", headers: { Authorization: `Bearer ${token}` } },
+      { method: "DELETE" },
     );
     if (!res.ok) {
       const result = await res.json().catch(() => ({}));
@@ -971,12 +963,10 @@ export function TeamsPage() {
 
   const handleRegenerateKey = async (member) => {
     setError("");
-    const token = localStorage.getItem(STORAGE_KEYS.authToken);
-    const res = await fetch(
+    const res = await apiFetch(
       `${API_BASE}/events/${activeEvent.id}/organizing-teams/${selectedTeam.id}/members/${member.id}/key`,
       {
         method: "PATCH",
-        headers: { Authorization: `Bearer ${token}` },
       },
     );
     const data = await res.json();
@@ -1009,14 +999,12 @@ export function TeamsPage() {
     accessLevel,
     orgTeamId,
   }) => {
-    const token = localStorage.getItem(STORAGE_KEYS.authToken);
-    const res = await fetch(
+    const res = await apiFetch(
       `${API_BASE}/events/${activeEvent.id}/organizing-teams/${editingMember.orgTeamId}/members/${editingMember.id}`,
       {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           name: name.trim(),

@@ -1,9 +1,47 @@
 // Purpose: auth implements this source module.
+import "dotenv/config";
+import { randomBytes } from "node:crypto";
 import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
 
-const JWT_SECRET = process.env.JWT_SECRET || "default_dev_secret_key";
-const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || "7d";
+const production = process.env.NODE_ENV === "production";
+if (!["development", "test", "production"].includes(process.env.NODE_ENV))
+  throw new Error("Set NODE_ENV to development, test or production.");
+const secret = process.env.JWT_SECRET?.trim();
+const strong = secret?.length >= 32 && !secret.includes("change_me");
+if (!strong && !["development", "test"].includes(process.env.NODE_ENV))
+  throw new Error("Configure JWT_SECRET with at least 32 random bytes.");
+if (!strong)
+  console.warn("Using ephemeral development key. Sessions expire on restart.");
+const JWT_SECRET = strong ? secret : randomBytes(32);
+const minutes = Number(process.env.SESSION_MINUTES ?? 60);
+if (!Number.isInteger(minutes) || minutes < 1 || minutes > 120)
+  throw new Error("SESSION_MINUTES must be 1–120");
+const JWT_EXPIRES_IN = minutes * 60;
+export const cookieName = production ? "__Host-convene" : "convene_session";
+export const cookieOptions = {
+  httpOnly: true,
+  secure: production,
+  sameSite: production ? "none" : "lax",
+  path: "/",
+};
+export function sessionCookie(req) {
+  const prefix = cookieName + "=";
+  return req.headers.cookie
+    ?.split(";")
+    .map((c) => c.trim())
+    .find((c) => c.startsWith(prefix))
+    ?.slice(prefix.length);
+}
+export function issueSession(res, user) {
+  if (!Number.isInteger(user.sessionVersion))
+    throw new Error("Missing session version");
+  res.cookie(
+    cookieName,
+    generateToken({ userId: user.id, version: user.sessionVersion }),
+    { ...cookieOptions, maxAge: JWT_EXPIRES_IN * 1000 },
+  );
+}
 const SALT_ROUNDS = parseInt(process.env.BCRYPT_SALT_ROUNDS || "10", 10);
 
 /**
@@ -27,7 +65,9 @@ export async function comparePassword(password, hashedPassword) {
  */
 // Handles generateToken.
 export function generateToken(payload) {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
+  return jwt.sign({ version: 0, ...payload }, JWT_SECRET, {
+    expiresIn: JWT_EXPIRES_IN,
+  });
 }
 
 /**
@@ -36,7 +76,10 @@ export function generateToken(payload) {
 // Handles verifyToken.
 export function verifyToken(token) {
   try {
-    return jwt.verify(token, JWT_SECRET);
+    return jwt.verify(token, JWT_SECRET, {
+      algorithms: ["HS256"],
+      maxAge: JWT_EXPIRES_IN,
+    });
   } catch {
     return null;
   }

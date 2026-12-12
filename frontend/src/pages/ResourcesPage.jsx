@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/api";
 // Purpose: ResourcesPage implements this source module.
 import { useEffect, useRef, useState } from "react";
 import { FileText, Download, Library, Upload } from "lucide-react";
@@ -29,22 +30,20 @@ export function ResourcesPage() {
 
   const role = useAppStore((state) => state.role);
   const isLead = role === "lead";
-  const token = useAppStore((state) => state.token);
+  const signedIn = useAppStore((state) => Boolean(state.currentUser));
   const activeEvent = useAppStore((state) => state.activeEvent);
   const eventIsComplete = isEventComplete(activeEvent, new Date());
 
   // Purpose: load persisted event resources whenever the active event changes.
   useEffect(() => {
-    if (!activeEvent?.id || !token) {
+    if (!activeEvent?.id || !signedIn) {
       setResources([]);
       setLoading(false);
       return;
     }
     setLoading(true);
     setError("");
-    fetch(`${API_BASE}/events/${activeEvent.id}/resources`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
+    apiFetch(`${API_BASE}/events/${activeEvent.id}/resources`)
       .then(async (response) => {
         const payload = await response.json();
         if (!response.ok)
@@ -54,7 +53,7 @@ export function ResourcesPage() {
       .then((payload) => setResources(payload.resources || []))
       .catch((loadError) => setError(loadError.message))
       .finally(() => setLoading(false));
-  }, [activeEvent?.id, token]);
+  }, [activeEvent?.id, signedIn]);
 
   // Purpose: validate the selected file and persist it through the backend.
   const handleUpload = async (e) => {
@@ -74,11 +73,11 @@ export function ResourcesPage() {
     form.append("category", type);
     setUploading(true);
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_BASE}/events/${activeEvent.id}/resources`,
         {
           method: "POST",
-          headers: { Authorization: `Bearer ${token}` },
+
           body: form,
         },
       );

@@ -9,7 +9,7 @@ import {
   authorizeOrgLead,
   authorizeOrganizingTeam,
 } from "../middlewares/auth.js";
-import { hashPassword } from "../utils/auth.js";
+
 import {
   createWorkbookBuffer,
   parseParticipantWorkbook,
@@ -101,7 +101,6 @@ async function registerParticipants(req, res) {
       }
     }
 
-    const defaultPasswordHash = await hashPassword("password123");
 
     // Helper to find or create user by email
     const getOrCreateUser = async (name, email, phone) => {
@@ -132,7 +131,7 @@ async function registerParticipants(req, res) {
         data: {
           name: userName,
           email: userEmail,
-          passwordHash: defaultPasswordHash,
+          passwordHash: "disabled",
           phone: cleanPhone,
         },
       });
@@ -364,7 +363,6 @@ router.post(
         .json({ error: "The workbook could not be imported.", errors });
 
     try {
-      const defaultPasswordHash = await hashPassword("password123");
       const result = await prisma.$transaction(async (tx) => {
         const teams = new Map();
         let importedParticipants = 0;
@@ -415,7 +413,7 @@ router.post(
                 name: row.participantName,
                 email,
                 phone: row.phone || null,
-                passwordHash: defaultPasswordHash,
+                passwordHash: "disabled",
               },
             });
           }

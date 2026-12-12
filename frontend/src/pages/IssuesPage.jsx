@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/api";
 import { notify } from "@/lib/notify";
 // Purpose: IssuesPage implements this source module.
 import { useEffect, useState } from "react";
@@ -52,17 +53,15 @@ export function IssuesPage() {
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isResolving, setIsResolving] = useState(false);
-  const token = useAppStore((state) => state.token);
+  const signedIn = useAppStore((state) => Boolean(state.currentUser));
   const activeEvent = useAppStore((state) => state.activeEvent);
   const isOrganizer = useAppStore((state) => state.role === "lead");
   const eventIsComplete = isEventComplete(activeEvent, new Date());
 
   // Loads persisted issues for the active event.
   useEffect(() => {
-    if (!activeEvent?.id || !token) return;
-    fetch(`${API_BASE}/events/${activeEvent.id}/issues`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
+    if (!activeEvent?.id || !signedIn) return;
+    apiFetch(`${API_BASE}/events/${activeEvent.id}/issues`)
       .then(async (response) => {
         const payload = await response.json();
         if (!response.ok) throw new Error(payload.error);
@@ -70,7 +69,7 @@ export function IssuesPage() {
       })
       .then((payload) => setIssues(payload.issues || []))
       .catch((loadError) => setError(loadError.message));
-  }, [activeEvent?.id, token]);
+  }, [activeEvent?.id, signedIn]);
 
   // Resolution Feedback State (Mandatory)
   const [feedback, setFeedback] = useState("");
@@ -109,12 +108,11 @@ export function IssuesPage() {
 
     setIsSubmitting(true);
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_BASE}/events/${activeEvent.id}/issues`,
         {
           method: "POST",
           headers: {
-            Authorization: `Bearer ${token}`,
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
@@ -169,12 +167,11 @@ export function IssuesPage() {
     setError("");
     setIsResolving(true);
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_BASE}/events/${activeEvent.id}/issues/${target.id}/status`,
         {
           method: "PATCH",
           headers: {
-            Authorization: `Bearer ${token}`,
             "Content-Type": "application/json",
           },
           body: JSON.stringify({ status, feedback: note.trim() }),
@@ -264,7 +261,7 @@ export function IssuesPage() {
           icon={ShieldAlert}
           title="No operational issues reported"
           description="Log equipment glitches, power drops, or floor incidents. Anyone can report an incident."
-          actionLabel="Report Issue"
+          actionLabel={!eventIsComplete ? "Report Issue" : undefined}
           onAction={
             eventIsComplete ? undefined : () => setCreateModalOpen(true)
           }

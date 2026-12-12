@@ -1,5 +1,6 @@
 import express from "express";
-import cors from "cors";
+import { allowClient, protectRequests } from "./middlewares/security.js";
+import { randomBytes } from "node:crypto";
 import helmet from "helmet";
 import authRoutes from "./routes/authRoutes.js";
 import eventRoutes from "./routes/eventRoutes.js";
@@ -14,14 +15,26 @@ import resourceRoutes from "./routes/resourceRoutes.js";
 import issueRoutes from "./routes/issueRoutes.js";
 
 const app = express();
+if (process.env.TRUST_PROXY_HOPS) {
+  const hops = Number(process.env.TRUST_PROXY_HOPS);
+  if (!Number.isSafeInteger(hops) || hops < 1)
+    throw new Error("Invalid TRUST_PROXY_HOPS");
+  app.set("trust proxy", hops);
+}
 
-// Global Middlewares
+app.use((req, res, next) => {
+  res.locals.nonce = randomBytes(18).toString("base64");
+  next();
+});
 app.use(
   helmet({
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'", "https://unpkg.com"],
+        scriptSrc: [
+          "'self'",
+          (_req, res) => "'nonce-" + res.locals.nonce + "'",
+        ],
         styleSrc: ["'self'", "'unsafe-inline'", "https://unpkg.com"],
         imgSrc: ["'self'", "data:", "https:"],
         connectSrc: ["'self'", "https://unpkg.com"],
@@ -29,24 +42,15 @@ app.use(
     },
   }),
 );
-app.use(
-  cors({
-    origin: (origin, callback) => {
-      // Allow local development ports 5000 and 5173 or CLIENT_URL
-      if (
-        !origin ||
-        origin.includes("localhost:5000") ||
-        origin.includes("localhost:5173") ||
-        origin === process.env.CLIENT_URL
-      ) {
-        callback(null, true);
-      } else {
-        callback(null, true);
-      }
-    },
-    credentials: true,
-  }),
-);
+app.use(protectRequests, allowClient);
+app.use((req, res, next) => {
+  const sendJson = res.json.bind(res);
+  res.json = (body) =>
+    res.statusCode >= 500
+      ? sendJson({ error: "Internal server error." })
+      : sendJson(body);
+  next();
+});
 app.use(express.json());
 
 // Root Welcome Endpoint
@@ -80,10 +84,11 @@ app.get("/docs", (req, res) => {
 </head>
 <body>
   <div id="swagger-ui"></div>
-  <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
-  <script>
+  <script nonce="${res.locals.nonce}" src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+  <script nonce="${res.locals.nonce}">
     window.onload = () => {
       window.ui = SwaggerUIBundle({
+        requestInterceptor: (req) => {req.headers["X-Convene-Request"]="1";return req;},
         spec: {
           openapi: "3.0.0",
           info: {
@@ -91,7 +96,7 @@ app.get("/docs", (req, res) => {
             version: "0.1.0",
             description: "Interactive OpenAPI documentation for Convene backend endpoints."
           },
-          servers: [{ url: "http://localhost:8000", description: "Local API Server" }],
+          servers: [{ url: "/", description: "API Server" }],
           paths: {
             "/health": {
               get: {
@@ -119,7 +124,7 @@ app.get("/docs", (req, res) => {
                     }
                   }
                 },
-                responses: { "201": { description: "User account created with JWT token" } }
+                responses: { "201": { description: "User account created with session cookie" } }
               }
             },
             "/api/auth/login": {
@@ -140,7 +145,7 @@ app.get("/docs", (req, res) => {
                     }
                   }
                 },
-                responses: { "200": { description: "Authentication successful, returns JWT token" } }
+                responses: { "200": { description: "Authentication successful, sets session cookie" } }
               }
             },
             "/api/auth/me": {
@@ -217,7 +222,8 @@ app.use((req, res) => {
 app.use((err, req, res, _next) => {
   // Express identifies error middleware by its four-argument signature.
   void _next;
-  console.error("Unhandled Error:", err);
+  if (err.status === 400 || err.status === 413)
+    return res.status(err.status).json({ error: "Invalid request body." });
   res
     .status(500)
     .json({ error: "Internal Server Error", details: err.message });

@@ -9,6 +9,7 @@ datasource db {
 }
 
 model User {
+  sessionVersion Int @default(0) @map("session_version")
   id           String   @id @default(uuid()) @db.Uuid
   name         String   @db.VarChar(150)
   email        String   @unique @db.VarChar(255)

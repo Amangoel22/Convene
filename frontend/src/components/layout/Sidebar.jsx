@@ -1,3 +1,4 @@
+import { signOut } from "@/lib/api";
 // Purpose: Sidebar implements this source module.
 import {
   Boxes,
@@ -56,7 +57,8 @@ export function Sidebar({ mobileOpen = false, onClose }) {
   const clearSession = useAppStore((state) => state.clearSession);
   const isLead = role === "lead";
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    if (!(await signOut())) return;
     clearSession();
     navigate("/login");
   };

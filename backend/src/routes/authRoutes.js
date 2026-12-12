@@ -1,16 +1,31 @@
 // Provides account registration, login, and authenticated profile endpoints.
 import express from "express";
 import { prisma } from "../config/prisma.js";
-import { hashPassword, comparePassword, generateToken } from "../utils/auth.js";
+import {
+  hashPassword,
+  comparePassword,
+  issueSession,
+  cookieName,
+  cookieOptions,
+} from "../utils/auth.js";
 import { authenticate } from "../middlewares/auth.js";
 
+import { limitAuth } from "../middlewares/security.js";
 const router = express.Router();
+const passwordError = "Use at least 15 characters and at most 72 UTF-8 bytes.";
+function validPassword(value) {
+  return (
+    typeof value === "string" &&
+    Array.from(value.trim()).length >= 15 &&
+    Buffer.byteLength(value) <= 72
+  );
+}
 
 // -------------------------------------------------------------
 // POST /api/auth/register - Register a new user
 // -------------------------------------------------------------
 // Registers a user and links an invite to the matching organization member.
-router.post("/register", async (req, res) => {
+router.post("/register", limitAuth, async (req, res) => {
   const {
     name,
     email,
@@ -18,7 +33,7 @@ router.post("/register", async (req, res) => {
     phone,
     avatarUrl,
     inviteKey: rawInviteKey,
-  } = req.body;
+  } = req.body || {};
 
   if (!name || !email || !password || !phone) {
     return res.status(400).json({
@@ -26,6 +41,15 @@ router.post("/register", async (req, res) => {
     });
   }
 
+  if (!validPassword(password))
+    return res.status(400).json({ error: passwordError });
+  if (
+    typeof email !== "string" ||
+    typeof phone !== "string" ||
+    typeof name !== "string" ||
+    (rawInviteKey != null && typeof rawInviteKey !== "string")
+  )
+    return res.status(400).json({ error: "Invalid registration fields." });
   const normalizedPhone = phone.replace(/\D/g, "");
   if (!/^\d{10}$/.test(normalizedPhone)) {
     return res
@@ -75,6 +99,7 @@ router.post("/register", async (req, res) => {
         phone: true,
         avatarUrl: true,
         createdAt: true,
+        sessionVersion: true,
       },
     });
 
@@ -119,12 +144,12 @@ router.post("/register", async (req, res) => {
       });
     }
 
-    const token = generateToken({ userId: user.id });
+    const { sessionVersion, ...profile } = user;
+    issueSession(res, { id: user.id, sessionVersion });
 
     return res.status(201).json({
       message: "User registered successfully.",
-      user,
-      token,
+      user: profile,
       joinedEventId: invitedMember?.eventId || null,
     });
   } catch (error) {
@@ -138,10 +163,15 @@ router.post("/register", async (req, res) => {
 // POST /api/auth/login - User Login
 // -------------------------------------------------------------
 // Authenticates a user and returns a session token.
-router.post("/login", async (req, res) => {
-  const { email, password } = req.body;
+router.post("/login", limitAuth, async (req, res) => {
+  const { email, password } = req.body || {};
 
-  if (!email || !password) {
+  if (
+    !email ||
+    !password ||
+    typeof email !== "string" ||
+    typeof password !== "string"
+  ) {
     return res
       .status(400)
       .json({ error: "Email and password are required fields." });
@@ -149,7 +179,12 @@ router.post("/login", async (req, res) => {
 
   try {
     const user = await prisma.user.findUnique({ where: { email } });
-    if (!user) {
+    // Retire the former shared import credential for existing rows too.
+    if (
+      !user ||
+      user.passwordHash === "disabled" ||
+      ["password123", "12345678"].includes(password)
+    ) {
       return res.status(401).json({ error: "Invalid credentials." });
     }
 
@@ -158,7 +193,7 @@ router.post("/login", async (req, res) => {
       return res.status(401).json({ error: "Invalid credentials." });
     }
 
-    const token = generateToken({ userId: user.id });
+    issueSession(res, user);
 
     return res.status(200).json({
       message: "Login successful.",
@@ -169,7 +204,6 @@ router.post("/login", async (req, res) => {
         phone: user.phone,
         avatarUrl: user.avatarUrl,
       },
-      token,
     });
   } catch (error) {
     return res
@@ -190,18 +224,16 @@ router.get("/me", authenticate, (req, res) => {
 // PATCH /api/auth/password - Change the authenticated user's password
 // -------------------------------------------------------------
 // Verifies the current password before persisting a newly hashed password.
-router.patch("/password", authenticate, async (req, res) => {
-  const { currentPassword, newPassword } = req.body;
+router.patch("/password", authenticate, limitAuth, async (req, res) => {
+  const { currentPassword, newPassword } = req.body || {};
 
-  if (!currentPassword || !newPassword) {
+  if (typeof currentPassword !== "string" || !currentPassword || !newPassword) {
     return res
       .status(400)
       .json({ error: "Current password and new password are required." });
   }
-  if (typeof newPassword !== "string" || newPassword.length < 8) {
-    return res
-      .status(400)
-      .json({ error: "New password must be at least 8 characters long." });
+  if (!validPassword(newPassword)) {
+    return res.status(400).json({ error: passwordError });
   }
 
   try {
@@ -214,10 +246,12 @@ router.patch("/password", authenticate, async (req, res) => {
     }
 
     const passwordHash = await hashPassword(newPassword);
-    await prisma.user.update({
-      where: { id: req.user.id },
-      data: { passwordHash },
+    const updated = await prisma.user.update({
+      where: { id: req.user.id, sessionVersion: req.sessionVersion },
+      data: { passwordHash, sessionVersion: { increment: 1 } },
+      select: { id: true, sessionVersion: true },
     });
+    issueSession(res, updated);
     return res.status(200).json({ message: "Password changed successfully." });
   } catch (error) {
     return res
@@ -226,4 +260,15 @@ router.patch("/password", authenticate, async (req, res) => {
   }
 });
 
+router.post("/logout", authenticate, async (req, res, next) => {
+  try {
+    await prisma.user.updateMany({
+      where: { id: req.user.id, sessionVersion: req.sessionVersion },
+      data: { sessionVersion: { increment: 1 } },
+    });
+    res.clearCookie(cookieName, cookieOptions).sendStatus(204);
+  } catch (error) {
+    next(error);
+  }
+});
 export default router;

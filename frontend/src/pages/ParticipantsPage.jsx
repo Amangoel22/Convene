@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/api";
 import { FileDown, FileUp, Plus, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { EmptyState } from "@/components/common/EmptyState";
@@ -8,7 +9,6 @@ import { PageTitle } from "@/components/ui/PageTitle";
 import { useAppStore } from "@/store/useAppStore";
 import { isEventComplete } from "@/lib/utils";
 import { getApiBase } from "@/lib/api";
-import { STORAGE_KEYS } from "@/constants/storage";
 import { ParticipantDrawer } from "@/components/participants/ParticipantDrawer";
 import {
   CreateParticipantModal,
@@ -57,13 +57,10 @@ export function ParticipantsPage() {
 
   const loadEventTeams = useCallback(async () => {
     setLoading(true);
-    const token = localStorage.getItem(STORAGE_KEYS.authToken);
     const eventId = activeEvent.id;
 
     try {
-      const res = await fetch(`${API_BASE}/events/${eventId}`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
+      const res = await apiFetch(`${API_BASE}/events/${eventId}`);
 
       if (res.ok) {
         const data = await res.json();
@@ -247,13 +244,12 @@ export function ParticipantsPage() {
       : `teams/${teamId}/${changes.status ? "status" : "notes"}`;
     setError("");
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_BASE}/participants/${activeEvent.id}/${path}`,
         {
           method: "PATCH",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${localStorage.getItem(STORAGE_KEYS.authToken)}`,
           },
           body: JSON.stringify({
             [isMember ? "checkInStatus" : "status"]: changes.status,
@@ -291,13 +287,12 @@ export function ParticipantsPage() {
   const handleCreateParticipant = async (data) => {
     setError("");
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         `${API_BASE}/participants/${activeEvent.id}/register`,
         {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${localStorage.getItem(STORAGE_KEYS.authToken)}`,
           },
           body: JSON.stringify(data),
         },
@@ -315,13 +310,9 @@ export function ParticipantsPage() {
   // Purpose: download the current event participant directory in the import-compatible format.
   const handleExport = async () => {
     if (!activeEvent?.id) return;
-    const response = await fetch(
+    const response = await apiFetch(
       `${API_BASE}/participants/${activeEvent.id}/participants/export`,
-      {
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem(STORAGE_KEYS.authToken)}`,
-        },
-      },
+      {},
     );
     if (!response.ok) return;
     const blob = await response.blob();
@@ -529,7 +520,9 @@ export function ParticipantsPage() {
           <EmptyState
             title="No matching participants found."
             description="Create a participant or import a workbook to start building your event directory."
-            actionLabel={isLead ? "Create Participant" : undefined}
+            actionLabel={
+              isLead && !eventIsComplete ? "Create Participant" : undefined
+            }
             onAction={isLead ? () => setCreateModalOpen(true) : undefined}
           />
         </div>

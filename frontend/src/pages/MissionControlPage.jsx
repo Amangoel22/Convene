@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/api";
 // Shows the event dashboard, timeline, and assignments for the active user.
 import {
   ArrowRight,
@@ -22,7 +23,6 @@ import { LoadingSkeleton } from "@/components/common/LoadingSkeleton";
 import { useAppStore } from "@/store/useAppStore";
 import { PageTitle } from "@/components/ui/PageTitle";
 import { getApiBase } from "@/lib/api";
-import { STORAGE_KEYS } from "@/constants/storage";
 
 const initialOrganizerDuties = [];
 const initialOrganizerTasks = [];
@@ -73,15 +73,14 @@ export function MissionControlPage() {
       return;
     }
     setTasksLoading(true);
-    const token = localStorage.getItem(STORAGE_KEYS.authToken);
     const apiBase = getApiBase();
-    const headers = { Authorization: `Bearer ${token}` };
+
     let cancelled = false;
     async function loadSummary() {
       try {
         const responses = await Promise.all(
           ["issues", "organizing-teams"].map((name) =>
-            fetch(`${apiBase}/events/${activeEvent.id}/${name}`, { headers }),
+            apiFetch(`${apiBase}/events/${activeEvent.id}/${name}`),
           ),
         );
         if (responses.some((response) => !response.ok)) throw new Error();
@@ -105,12 +104,8 @@ export function MissionControlPage() {
     loadSummary();
     window.addEventListener("focus", loadSummary);
     Promise.all([
-      fetch(`${apiBase}/events/${activeEvent.id}/tasks`, {
-        headers: { Authorization: `Bearer ${token}` },
-      }),
-      fetch(`${apiBase}/events/${activeEvent.id}/duties`, {
-        headers: { Authorization: `Bearer ${token}` },
-      }),
+      apiFetch(`${apiBase}/events/${activeEvent.id}/tasks`),
+      apiFetch(`${apiBase}/events/${activeEvent.id}/duties`),
     ])
       .then(async ([tasksResponse, dutiesResponse]) => {
         if (!tasksResponse.ok) throw new Error("Failed to load tasks.");
@@ -185,16 +180,17 @@ export function MissionControlPage() {
     if (!task) return;
     const nextStatus =
       task.status === "Completed" ? "In Progress" : "Completed";
-    const token = localStorage.getItem(STORAGE_KEYS.authToken);
     try {
-      const response = await fetch(`${getApiBase()}/tasks/${taskId}/status`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+      const response = await apiFetch(
+        `${getApiBase()}/tasks/${taskId}/status`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ status: nextStatus }),
         },
-        body: JSON.stringify({ status: nextStatus }),
-      });
+      );
       const data = await response.json();
       if (!response.ok)
         throw new Error(data.error || "Failed to update task status.");

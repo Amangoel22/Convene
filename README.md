@@ -268,7 +268,7 @@ NODE_ENV
 CLIENT_URL
 DATABASE_URL
 JWT_SECRET
-JWT_EXPIRES_IN
+SESSION_MINUTES
 BCRYPT_SALT_ROUNDS
 SUPABASE_URL
 SUPABASE_SERVICE_ROLE_KEY
@@ -305,6 +305,15 @@ npm run seed --workspace convene-backend
 ```
 
 Only seed a disposable development database. The separate `seed:demo` script is empty.
+
+## Session security rollout
+
+1. Apply `backend/prisma/migrations/202612120003_session_version/migration.sql` through the database migration process and regenerate Prisma. Deploy both builds together. Old sessions expire on rollout.
+2. Set `NODE_ENV=production`, a fresh private `JWT_SECRET` generated with `openssl rand -hex 32`, and the exact HTTPS frontend origin as `CLIENT_URL`. Set `VITE_API_URL` before building. Use same-site HTTPS domains or a same-origin proxy to avoid third-party cookie blocking. Development and tests use an ephemeral key if no strong key is configured.
+3. Send requests with credentials and `X-Convene-Request: 1`. Sessions last 60 minutes by default (1–120). Sign out revokes every device. Changing a password issues a fresh cookie only to the current browser.
+4. Apply the generated `frontend/dist/_headers` values to all paths in the static host settings if it does not consume that file. Check the deployed HTML response headers.
+5. Set `TRUST_PROXY_HOPS` only for a known fixed chain of trusted proxies with no shorter route to the app. Otherwise leave it unset. Limits are per process, 60 attempts per IP and 15 per email or password-change account in 15 minutes. Use a shared limiter when scaling out.
+6. Imported records have no login by default. Existing accounts using retired seed or import passwords need verified recovery before sign-in. Development seeding requires a private `SEED_ORGANIZER_PASSWORD` and deletes existing data.
 
 ## Render deployment topology
 

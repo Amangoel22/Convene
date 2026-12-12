@@ -1,4 +1,10 @@
 /* Purpose: landing.css defines responsive layout and motion for the public landing page. */
+/* Keep the viewport in theme when a trackpad reaches either page edge. */
+html:has(.landing-page) {
+  overscroll-behavior-y: none;
+  background-color: var(--landing-paper);
+}
+
 .landing-page {
   min-height: 100vh;
   overflow: clip;

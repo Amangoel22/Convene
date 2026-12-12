@@ -1,3 +1,4 @@
+import { apiFetch, signOut } from "@/lib/api";
 // Purpose: OnboardingPage implements the split-screen, theme-aware event onboarding journey.
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -28,7 +29,6 @@ import {
   localDateInput,
 } from "@/lib/utils";
 import { getApiBase } from "@/lib/api";
-import { STORAGE_KEYS } from "@/constants/storage";
 import "@/styles/login.css";
 
 const eventTypes = [
@@ -398,15 +398,6 @@ export function OnboardingPage() {
     setLaunchError(null);
     setIsLaunching(true);
 
-    const token = localStorage.getItem(STORAGE_KEYS.authToken);
-    if (!token) {
-      setLaunchError(
-        "You are not logged in. Please refresh and sign in again.",
-      );
-      setIsLaunching(false);
-      return;
-    }
-
     const start = localDateTime(startDate, startTime);
     const end = localDateTime(endDate, endTime);
     if (!start || !end || end <= start) {
@@ -433,11 +424,10 @@ export function OnboardingPage() {
     };
 
     try {
-      const res = await fetch(`${API_BASE}/events`, {
+      const res = await apiFetch(`${API_BASE}/events`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify(payload),
       });
@@ -657,7 +647,8 @@ export function OnboardingPage() {
                 <button
                   type="button"
                   className="type-xs weight-bold text-token-accent hover:underline"
-                  onClick={() => {
+                  onClick={async () => {
+                    if (!(await signOut())) return;
                     clearSession();
                     navigate("/login", { replace: true });
                   }}

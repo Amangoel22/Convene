@@ -20,7 +20,7 @@ function uniqueValue(prefix) {
 
 async function createTestUser({
   email = `${uniqueValue("auth")}@example.com`,
-  password = "password123",
+  password = "sample test passphrase",
   phone = "9876543210",
 } = {}) {
   const user = await prisma.user.create({
@@ -71,25 +71,29 @@ async function createTestEventWithInvite({
   return { event, team, member };
 }
 
-// API: POST /api/auth/register — registers a user and returns a token.
+// API: POST /api/auth/register — checks immediate event access with the registration cookie.
 test("valid user can register", async () => {
   const email = `${uniqueValue("register")}@example.com`;
-  const response = await request(app)
-    .post("/api/auth/register")
-    .send({
-      name: "New Auth User",
-      email,
-      password: "password123",
-      phone: "(987) 654-3210",
-    });
+  const response = await request(app).post("/api/auth/register").send({
+    name: "New Auth User",
+    email,
+    password: "sample test passphrase",
+    phone: "(987) 654-3210",
+  });
 
   assert.equal(response.statusCode, 201);
   assert.equal(response.body.user.email, email);
   assert.equal(response.body.user.phone, "9876543210");
   assert.ok(response.body.user.id);
-  assert.ok(response.body.token);
+  assert.match(response.headers["set-cookie"][0], /HttpOnly/);
+  assert.equal(response.body.token, undefined);
   assert.equal(response.body.user.passwordHash, undefined);
   createdUserIds.add(response.body.user.id);
+  assert.equal(response.body.user.sessionVersion, undefined);
+  await request(app)
+    .get("/api/events")
+    .set("Cookie", response.headers["set-cookie"][0].split(";")[0])
+    .expect(200);
 });
 
 // API: POST /api/auth/register — rejects requests missing required fields.
@@ -106,7 +110,7 @@ test("registration rejects an invalid phone number", async () => {
     .send({
       name: "Invalid Phone User",
       email: `${uniqueValue("invalid-phone")}@example.com`,
-      password: "password123",
+      password: "sample test passphrase",
       phone: "12345",
     });
 
@@ -120,14 +124,12 @@ test("registration rejects an invalid phone number", async () => {
 // API: POST /api/auth/register — rejects an email that already belongs to a user.
 test("registration rejects a duplicate email", async () => {
   const { user } = await createTestUser();
-  const response = await request(app)
-    .post("/api/auth/register")
-    .send({
-      name: "Duplicate User",
-      email: user.email,
-      password: "password123",
-      phone: "9876543211",
-    });
+  const response = await request(app).post("/api/auth/register").send({
+    name: "Duplicate User",
+    email: user.email,
+    password: "sample test passphrase",
+    phone: "9876543211",
+  });
 
   assert.equal(response.statusCode, 409);
   assert.ok(response.body.error);
@@ -140,7 +142,7 @@ test("registration rejects an invalid invite key", async () => {
     .send({
       name: "Invalid Invite User",
       email: `${uniqueValue("invalid-invite")}@example.com`,
-      password: "password123",
+      password: "sample test passphrase",
       phone: "9876543210",
       inviteKey: "NOTREAL1",
     });
@@ -157,7 +159,7 @@ test("registration rejects an invite phone mismatch", async () => {
     .send({
       name: "Mismatched Invite User",
       email: `${uniqueValue("invite-mismatch")}@example.com`,
-      password: "password123",
+      password: "sample test passphrase",
       phone: "9876543211",
       inviteKey: member.inviteKey,
     });
@@ -175,19 +177,18 @@ test("registration accepts a valid invite", async () => {
     accessLevel: "lead",
   });
   const email = `${uniqueValue("valid-invite")}@example.com`;
-  const response = await request(app)
-    .post("/api/auth/register")
-    .send({
-      name: "Valid Invite User",
-      email,
-      password: "password123",
-      phone: "9876543210",
-      inviteKey: member.inviteKey,
-    });
+  const response = await request(app).post("/api/auth/register").send({
+    name: "Valid Invite User",
+    email,
+    password: "sample test passphrase",
+    phone: "9876543210",
+    inviteKey: member.inviteKey,
+  });
 
   assert.equal(response.statusCode, 201);
   assert.equal(response.body.joinedEventId, event.id);
-  assert.ok(response.body.token);
+  assert.match(response.headers["set-cookie"][0], /HttpOnly/);
+  assert.equal(response.body.token, undefined);
   createdUserIds.add(response.body.user.id);
 
   const membership = await prisma.eventMembership.findUnique({
@@ -203,19 +204,20 @@ test("registration accepts a valid invite", async () => {
 
 test("an invited crew member can open the organizing workspace without lead access", async () => {
   const { event, member } = await createTestEventWithInvite();
-  const { body } = await request(app)
+  const { body, headers } = await request(app)
     .post("/api/auth/register")
     .send({
       name: "Crew Member",
       email: `${uniqueValue("crew")}@example.com`,
-      password: "password123",
+      password: "sample test passphrase",
       phone: member.phone,
       inviteKey: member.inviteKey,
     })
     .expect(201);
   createdUserIds.add(body.user.id);
-  const auth = `Bearer ${body.token}`;
-  const get = (path) => request(app).get(path).set("Authorization", auth);
+  const auth = headers["set-cookie"][0].split(";")[0];
+  const get = (path) =>
+    request(app).get(path).set("Cookie", auth).set("X-Convene-Request", "1");
   const list = await get("/api/events").expect(200);
   assert.equal(list.body.events[0].isOrganizingTeam, true);
   assert.equal(list.body.events[0].accessLevel, "member");
@@ -227,7 +229,8 @@ test("an invited crew member can open the organizing workspace without lead acce
   await get(`/api/events/${event.id}/duties`).expect(200);
   await request(app)
     .post(`/api/events/${event.id}/organizing-teams`)
-    .set("Authorization", auth)
+    .set("Cookie", auth)
+    .set("X-Convene-Request", "1")
     .send({ name: "Lead only" })
     .expect(403);
 
@@ -246,7 +249,7 @@ test("registration rejects an already-used invite key", async () => {
     .send({
       name: "Used Invite User",
       email: `${uniqueValue("used-invite")}@example.com`,
-      password: "password123",
+      password: "sample test passphrase",
       phone: "9876543210",
       inviteKey: member.inviteKey,
     });
@@ -260,7 +263,7 @@ test("registration rejects an already-used invite key", async () => {
 
 // API: POST /api/auth/login — authenticates a valid user and returns a token.
 test("valid user can log in", async () => {
-  const password = "password123";
+  const password = "sample test passphrase";
   const { user } = await createTestUser({ password });
   const response = await request(app)
     .post("/api/auth/login")
@@ -268,7 +271,8 @@ test("valid user can log in", async () => {
 
   assert.equal(response.statusCode, 200);
   assert.equal(response.body.user.email, user.email);
-  assert.ok(response.body.token);
+  assert.match(response.headers["set-cookie"][0], /HttpOnly/);
+  assert.equal(response.body.token, undefined);
   assert.equal(response.body.user.passwordHash, undefined);
 });
 
@@ -300,10 +304,7 @@ test("valid user cannot log in with the wrong password", async () => {
 test("login rejects missing credentials", async () => {
   const response = await request(app).post("/api/auth/login").send({});
   assert.equal(response.statusCode, 400);
-  assert.equal(
-    response.body.error,
-    "Email and password are required fields.",
-  );
+  assert.equal(response.body.error, "Email and password are required fields.");
 });
 
 // API: POST /api/auth/login — rejects a request with only an email.
@@ -319,7 +320,7 @@ test("login rejects a missing password", async () => {
 test("login rejects a missing email", async () => {
   const response = await request(app)
     .post("/api/auth/login")
-    .send({ password: "password123" });
+    .send({ password: "sample test passphrase" });
   assert.equal(response.statusCode, 400);
   assert.ok(response.body.error);
 });
@@ -337,10 +338,7 @@ test("profile request rejects an invalid token", async () => {
     .get("/api/auth/me")
     .set("Authorization", "Bearer not-a-real-token");
   assert.equal(response.statusCode, 401);
-  assert.equal(
-    response.body.error,
-    "Invalid or expired authentication token.",
-  );
+  assert.equal(response.body.error, "Invalid or expired authentication token.");
 });
 
 // API: GET /api/auth/me — rejects a valid token for a user that no longer exists.
@@ -393,7 +391,7 @@ test("password change rejects a short new password", async () => {
   assert.equal(response.statusCode, 400);
   assert.equal(
     response.body.error,
-    "New password must be at least 8 characters long.",
+    "Use at least 15 characters and at most 72 UTF-8 bytes.",
   );
 });
 
@@ -406,7 +404,7 @@ test("password change rejects an incorrect current password", async () => {
     .set("Authorization", `Bearer ${token}`)
     .send({
       currentPassword: "wrongpassword",
-      newPassword: "newpassword123",
+      newPassword: "updated test passphrase",
     });
 
   assert.equal(response.statusCode, 401);
@@ -416,7 +414,7 @@ test("password change rejects an incorrect current password", async () => {
 // API: PATCH /api/auth/password — changes the password when credentials are valid.
 test("password change succeeds with valid credentials", async () => {
   const oldPassword = "oldpassword";
-  const newPassword = "newpassword123";
+  const newPassword = "updated test passphrase";
   const { user } = await createTestUser({ password: oldPassword });
   const token = generateToken({ userId: user.id });
   const response = await request(app)
@@ -431,7 +429,8 @@ test("password change succeeds with valid credentials", async () => {
     .post("/api/auth/login")
     .send({ email: user.email, password: newPassword });
   assert.equal(loginResponse.statusCode, 200);
-  assert.ok(loginResponse.body.token);
+  assert.match(loginResponse.headers["set-cookie"][0], /HttpOnly/);
+  assert.equal(loginResponse.body.token, undefined);
 });
 
 after(async () => {

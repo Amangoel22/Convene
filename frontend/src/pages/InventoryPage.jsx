@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/api";
 // Purpose: InventoryPage implements this source module.
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -220,23 +221,21 @@ export function InventoryPage() {
   const [modalOpen, setModalOpen] = useState(false);
 
   const role = useAppStore((state) => state.role);
-  const token = useAppStore((state) => state.token);
+  const signedIn = useAppStore((state) => Boolean(state.currentUser));
   const activeEvent = useAppStore((state) => state.activeEvent);
   const isLead = role === "lead";
   const eventIsComplete = isEventComplete(activeEvent, new Date());
 
   // Purpose: load event inventory from the backend whenever the active event changes.
   useEffect(() => {
-    if (!activeEvent?.id || !token) {
+    if (!activeEvent?.id || !signedIn) {
       setInventory([]);
       setLoading(false);
       return;
     }
     setLoading(true);
     setError("");
-    fetch(`${API_BASE}/events/${activeEvent.id}/inventory`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
+    apiFetch(`${API_BASE}/events/${activeEvent.id}/inventory`)
       .then(async (response) => {
         if (!response.ok)
           throw new Error(
@@ -247,7 +246,7 @@ export function InventoryPage() {
       .then((payload) => setInventory(payload.inventory || []))
       .catch((loadError) => setError(loadError.message))
       .finally(() => setLoading(false));
-  }, [activeEvent?.id, token]);
+  }, [activeEvent?.id, signedIn]);
 
   const handleOpenEdit = (item) => {
     if (!isLead || eventIsComplete) return;
@@ -263,17 +262,16 @@ export function InventoryPage() {
 
   // Purpose: persist a new or edited inventory item and refresh the local view from its response.
   const handleSaveItem = async (savedItem) => {
-    if (!activeEvent?.id || !token || eventIsComplete) return;
+    if (!activeEvent?.id || !signedIn || eventIsComplete) return;
     setError("");
     const isExisting = Boolean(savedItem.id);
     const endpoint = isExisting
       ? `${API_BASE}/events/${activeEvent.id}/inventory/${savedItem.id}`
       : `${API_BASE}/events/${activeEvent.id}/inventory`;
-    const response = await fetch(endpoint, {
+    const response = await apiFetch(endpoint, {
       method: isExisting ? "PATCH" : "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify(savedItem),
     });
@@ -333,7 +331,7 @@ export function InventoryPage() {
           icon={Boxes}
           title="No hardware inventory added"
           description="Add physical equipment, cables, projectors, and hardware assets required for your event."
-          actionLabel={isLead ? "Add Equipment" : undefined}
+          actionLabel={isLead && !eventIsComplete ? "Add Equipment" : undefined}
           onAction={isLead ? handleOpenAdd : undefined}
         />
       ) : (

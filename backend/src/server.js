@@ -1,6 +1,5 @@
 // Purpose: server implements this source module.
-import dotenv from "dotenv";
-dotenv.config();
+import "dotenv/config";
 
 import app from "./app.js";
 

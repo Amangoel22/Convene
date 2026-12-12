@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/api";
 // Purpose: App implements this source module.
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Navigate, Route, Routes } from "react-router";
@@ -5,7 +6,6 @@ import { BrowserRouter } from "react-router-dom";
 import { AppShell } from "@/layouts/AppShell";
 import { useAppStore } from "@/store/useAppStore";
 import { getApiBase } from "@/lib/api";
-import { STORAGE_KEYS } from "@/constants/storage";
 
 // Purpose: load named page exports only when their route is opened.
 const lazyPage = (loader, exportName) =>
@@ -63,48 +63,33 @@ function RouteLoader() {
 
 // Validates the persisted session before rendering protected application routes.
 function ProtectedRoute({ children, requireTeam = false }) {
+  const signedIn = useAppStore((state) => Boolean(state.currentUser));
   const activeEvent = useAppStore((state) => state.activeEvent);
   const [loadFailed, setLoadFailed] = useState(false);
-  const token =
-    useAppStore((state) => state.token) ||
-    localStorage.getItem(STORAGE_KEYS.authToken);
+
   const setUserSession = useAppStore((state) => state.setUserSession);
   const clearSession = useAppStore((state) => state.clearSession);
 
   const [isValidating, setIsValidating] = useState(true);
-  const [isValid, setIsValid] = useState(Boolean(token));
+  const [isValid, setIsValid] = useState(false);
 
   useEffect(() => {
     let isMounted = true;
     // Validates the persisted token and hydrates the user's event session.
     async function validateToken() {
-      if (!token) {
-        if (isMounted) {
-          setIsValid(false);
-          setIsValidating(false);
-        }
-        return;
-      }
-
       try {
         const API_BASE = getApiBase();
-        const res = await fetch(`${API_BASE}/auth/me`, {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        });
+        const res = await apiFetch(`${API_BASE}/auth/me`);
 
         if (res.ok) {
           const data = await res.json();
           if (isMounted) {
-            setUserSession(data.user, token);
+            setUserSession(data.user);
             setIsValid(true);
 
             // Fetch all events for this user from backend DB
             try {
-              const evRes = await fetch(`${API_BASE}/events`, {
-                headers: { Authorization: `Bearer ${token}` },
-              });
+              const evRes = await apiFetch(`${API_BASE}/events`);
               if (evRes.ok) {
                 const evData = await evRes.json();
                 if (!isMounted) return;
@@ -144,7 +129,7 @@ function ProtectedRoute({ children, requireTeam = false }) {
           }
         } else {
           // Token invalid or user deleted from DB
-          clearSession();
+          if (isMounted) clearSession();
           if (isMounted) {
             setIsValid(false);
           }
@@ -161,7 +146,7 @@ function ProtectedRoute({ children, requireTeam = false }) {
     return () => {
       isMounted = false;
     };
-  }, [clearSession, setUserSession, token]);
+  }, [clearSession, setUserSession]);
 
   if (isValidating) {
     return (
@@ -192,6 +177,9 @@ function ProtectedRoute({ children, requireTeam = false }) {
     // Send unauthenticated deep links back to the public landing page.
     return <Navigate to="/" replace />;
   }
+
+  // Logout clears both identity and active event before navigation completes.
+  if (!signedIn) return <Navigate to="/login" replace />;
 
   if (requireTeam && !activeEvent?.isOrganizingTeam) {
     return <Navigate to="/onboarding" replace />;

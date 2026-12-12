@@ -81,15 +81,21 @@ The interface is intentionally organized around three questions: **what is happe
 
 | Area            | What users can do                                                                | Primary users            |
 | --------------- | -------------------------------------------------------------------------------- | ------------------------ |
-| Mission Control | See current stage, progress, assigned work, and operational focus                | Everyone in the event    |
-| Run of Show     | Build stages with exact start/end timestamps, venues, status, and handoffs       | Lead organizers          |
-| Teams           | Create organizing teams, members, access levels, and invite keys                 | Lead organizers          |
+| Mission Control | See current stage, progress, assigned work, and operational focus                | Organizing team          |
+| Run of Show     | Build stages with exact start/end timestamps, venues, status, and handoffs       | Organizers               |
+| Teams           | Create organizing teams, members, access levels, and invite keys                 | Organizers               |
 | Participants    | Import, export, register, group by team code, check in, and verify QR codes      | Organizers               |
-| Tasks           | Assign preparation work, set status/priority/due date, and track completion      | Organizers and assignees |
-| Duties          | Create event-day shifts, add notes/venues, assign people, and mark work complete | Organizers and assignees |
-| Inventory       | Maintain event equipment and operational stock                                   | Lead organizers          |
-| Resources       | Upload private PDF, image, CSV, XLS, and XLSX files up to 5 MB                   | Lead organizers          |
-| Issues          | Report and close incidents with priority and resolution feedback                 | Event members            |
+| Tasks           | Assign multiple people, edit descriptions and track status, priority and dates      | Organizers and assignees |
+| Duties          | Create shifts with times, venues, notes and multiple assignees | Organizers and assignees |
+| Inventory       | Maintain event equipment and operational stock                                   | Organizers               |
+| Resources       | Upload private PDF, image, CSV, XLS, and XLSX files up to 5 MB                   | Organizers               |
+| Issues          | Report incidents, track progress and record fixes or incorrect reports                 | Event members            |
+
+The workspace has two access levels per event. **Organizers** manage the event. **Members** can view event information, report issues and update their own assigned work. Organizers can assign themselves alongside other people. Assignment leaves task status unchanged.
+
+The dashboard shows times in IST and tracks progress across all event days. Each stage has equal weight. Progress pauses between stages and resumes when the next stage starts. Open a personal task or shift card to see the matching filtered list. The question mark in the navbar explains each page’s terms.
+
+New issues start **Open**. Organizers can mark them **In Progress**, then record a fix with **Mark fixed** or dismiss an incorrect report with **Close**. Both outcomes require a note and remain in the issue history.
 
 ## The core event loop
 
@@ -111,7 +117,7 @@ flowchart TB
     Browser[React + Vite SPA]
     Browser -->|JWT / JSON / multipart| API[Node.js + Express API]
     API --> Auth[JWT + bcrypt authentication]
-    API --> Guard[Membership and lead-access middleware]
+    API --> Guard[Membership and organizer access checks]
     Guard --> Prisma[Prisma ORM]
     Prisma --> DB[(PostgreSQL)]
     API --> Storage[Supabase Storage]
@@ -121,14 +127,14 @@ flowchart TB
 
 ### Security boundary
 
-The backend is the source of truth for authorization. Frontend role state only controls the experience; every protected API request checks the JWT, exact event membership, and—where required—lead organizer access.
+The backend is the source of truth for authorization. Frontend role state only controls the experience; every protected API request checks the JWT, exact event membership, and organizer access where required.
 
 ```text
 request
   └─ authenticate JWT
       └─ resolve event / target record
           └─ verify EventMembership
-              └─ verify lead access when required
+              └─ verify organizer access when required
                   └─ validate input
                       └─ Prisma / Storage operation
 ```
@@ -154,17 +160,10 @@ Event dashboard ──> schedule, venues, assigned work, QR/check-in context
 
 ## Visual system
 
-Convene uses a shared token-based UI system rather than scattered page-specific color literals.
+Choose a theme from the navbar palette or Settings. The choice is saved on the current device.
 
-```text
-┌────────────────────┬────────────────────┬────────────────────┐
-│ Warm Copper        │ Forest Authority   │ Obsidian Copper    │
-│ warm / editorial   │ grounded / green   │ dark / copper      │
-├────────────────────┼────────────────────┼────────────────────┤
-│ Plum Prestige      │ Nordic Marigold    │ Blue Daylight      │
-│ violet / refined   │ warm / energetic   │ cool / familiar    │
-└────────────────────┴────────────────────┴────────────────────┘
-```
+- **Light** — Warm Copper, Forest Authority, Obsidian Copper, Plum Prestige, Nordic Marigold and Blue Daylight.
+- **Dark** — Ember (espresso and apricot), Grove (pine and mint) and Orchid (plum and pink).
 
 - Themes: `frontend/src/constants/conveneTheme.js`
 - Shared colors: `frontend/src/constants/colors.js`
@@ -259,8 +258,6 @@ Convene/
 ```bash
 npm install
 cp backend/.env.example backend/.env
-npx prisma generate --schema backend/prisma/schema.prisma
-npx prisma migrate deploy --schema backend/prisma/schema.prisma
 ```
 
 Backend environment: `backend/.env`
@@ -284,7 +281,15 @@ Frontend environment: `frontend/.env`
 VITE_API_URL
 ```
 
-Start the workspaces in separate terminals:
+Set `DATABASE_URL` and a private `JWT_SECRET` before starting the API. From the repository root, generate the client after schema changes.
+
+```bash
+(cd backend && npx prisma generate)
+```
+
+The migration history assumes existing tables. For a **new, empty local development database only**, use `(cd backend && npx prisma db push)` to create the schema. This does not install migration-specific SQL such as row-level security. For existing databases, verify the migration history before applying outstanding SQL. Multi-assignee tasks require `_AdditionalTaskMembers` and issue dismissal requires the `Closed` enum value. Check for manually applied changes before running migrations.
+
+Start the workspaces in separate terminals. The backend watches for code changes on port 8000 by default. Restart any older backend process once to enable watch mode.
 
 ```bash
 npm run dev:backend
@@ -297,10 +302,9 @@ Open `http://localhost:5173`.
 
 ```bash
 npm run seed --workspace convene-backend
-npm run seed:demo --workspace convene-backend
 ```
 
-Only use seed scripts against a development database.
+Only seed a disposable development database. The separate `seed:demo` script is empty.
 
 ## Render deployment topology
 
@@ -339,8 +343,11 @@ Never put `DATABASE_URL`, `JWT_SECRET`, or `SUPABASE_SERVICE_ROLE_KEY` in the fr
 ```bash
 npm run build
 npm run lint
+npm test --workspace frontend
 git diff --check
 ```
+
+Backend integration tests create and delete records. Set `DATABASE_URL` to a dedicated, disposable test database with the current schema before running `npm test --workspace backend`. Use test-only storage credentials.
 
 ## Documentation index
 

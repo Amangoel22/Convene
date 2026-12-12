@@ -1,3 +1,4 @@
+import { requestInvite, InviteError } from "../utils/invites.js";
 // Provides account registration, login, and authenticated profile endpoints.
 import express from "express";
 import { prisma } from "../config/prisma.js";
@@ -5,6 +6,7 @@ import {
   hashPassword,
   comparePassword,
   issueSession,
+  confirmationCode,
   cookieName,
   cookieOptions,
 } from "../utils/auth.js";
@@ -12,11 +14,12 @@ import { authenticate } from "../middlewares/auth.js";
 
 import { limitAuth } from "../middlewares/security.js";
 const router = express.Router();
-const passwordError = "Use at least 15 characters and at most 72 UTF-8 bytes.";
+const retiredPasswords = new Set(["password123", "12345678"]);
+const passwordError = "Use at least 8 characters and at most 72 UTF-8 bytes.";
 function validPassword(value) {
   return (
     typeof value === "string" &&
-    Array.from(value.trim()).length >= 15 &&
+    Array.from(value.trim()).length >= 8 &&
     Buffer.byteLength(value) <= 72
   );
 }
@@ -41,6 +44,10 @@ router.post("/register", limitAuth, async (req, res) => {
     });
   }
 
+  if (retiredPasswords.has(password))
+    return res
+      .status(400)
+      .json({ error: "Choose a different password. This one is retired." });
   if (!validPassword(password))
     return res.status(400).json({ error: passwordError });
   if (
@@ -59,23 +66,6 @@ router.post("/register", limitAuth, async (req, res) => {
 
   try {
     const inviteKey = rawInviteKey?.trim().toUpperCase() || null;
-    const invitedMember = inviteKey
-      ? await prisma.orgMember.findUnique({ where: { inviteKey } })
-      : null;
-    if (inviteKey && !invitedMember)
-      return res.status(400).json({ error: "Invalid event invite key." });
-    if (invitedMember?.userId)
-      return res
-        .status(409)
-        .json({ error: "This event invite key has already been used." });
-    if (
-      invitedMember?.phone &&
-      invitedMember.phone.replace(/\D/g, "") !== normalizedPhone
-    ) {
-      return res.status(400).json({
-        error: "Phone number does not match the invited team member.",
-      });
-    }
     const existingUser = await prisma.user.findUnique({ where: { email } });
     if (existingUser) {
       return res
@@ -84,65 +74,29 @@ router.post("/register", limitAuth, async (req, res) => {
     }
 
     const passwordHash = await hashPassword(password);
-    const user = await prisma.user.create({
-      data: {
-        name,
-        email,
-        passwordHash,
-        phone: normalizedPhone,
-        avatarUrl,
-      },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        phone: true,
-        avatarUrl: true,
-        createdAt: true,
-        sessionVersion: true,
-      },
-    });
+    const user = await prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          name,
+          email,
+          passwordHash,
+          phone: normalizedPhone,
+          avatarUrl,
+        },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          phone: true,
+          avatarUrl: true,
+          createdAt: true,
+          sessionVersion: true,
+        },
+      });
 
-    if (invitedMember) {
-      await prisma.orgMember.update({
-        where: { id: invitedMember.id },
-        data: { userId: user.id },
-      });
-      await prisma.dutyAssignment.updateMany({
-        where: { orgMemberId: invitedMember.id },
-        data: { userId: user.id },
-      });
-      const invitedAccessLevel =
-        invitedMember.accessLevel === "lead" ? "lead" : "member";
-      await prisma.eventMembership.upsert({
-        where: {
-          unique_event_user: {
-            eventId: invitedMember.eventId,
-            userId: user.id,
-          },
-        },
-        update: {},
-        create: {
-          eventId: invitedMember.eventId,
-          userId: user.id,
-          role: invitedAccessLevel === "lead" ? "organizer" : "participant",
-        },
-      });
-      await prisma.orgAccess.upsert({
-        where: {
-          unique_event_org_access: {
-            eventId: invitedMember.eventId,
-            userId: user.id,
-          },
-        },
-        update: { accessLevel: invitedAccessLevel },
-        create: {
-          eventId: invitedMember.eventId,
-          userId: user.id,
-          accessLevel: invitedAccessLevel,
-        },
-      });
-    }
+      if (inviteKey) await requestInvite(tx, inviteKey, user);
+      return user;
+    });
 
     const { sessionVersion, ...profile } = user;
     issueSession(res, { id: user.id, sessionVersion });
@@ -150,12 +104,68 @@ router.post("/register", limitAuth, async (req, res) => {
     return res.status(201).json({
       message: "User registered successfully.",
       user: profile,
-      joinedEventId: invitedMember?.eventId || null,
+      pendingInvite: Boolean(inviteKey),
     });
   } catch (error) {
+    if (error instanceof InviteError)
+      return res.status(error.status).json({ error: error.message });
+    if (error.code === "P2002")
+      return res
+        .status(409)
+        .json({ error: "Account or invitation already in use." });
     return res
       .status(500)
       .json({ error: "Registration failed.", details: error.message });
+  }
+});
+
+router.get("/join", authenticate, async (req, res, next) => {
+  try {
+    const requests = await prisma.eventJoinRequest.findMany({
+      where: {
+        userId: req.user.id,
+        expiresAt: { gt: new Date() },
+        member: { userId: null },
+      },
+      select: {
+        id: true,
+        expiresAt: true,
+        member: {
+          select: {
+            orgTeam: {
+              select: { name: true, event: { select: { name: true } } },
+            },
+          },
+        },
+      },
+    });
+    return res.json({
+      requests: requests.map((r) => ({
+        team: r.member.orgTeam.name,
+        event: r.member.orgTeam.event.name,
+        expiresAt: r.expiresAt,
+        code: confirmationCode(r.id),
+      })),
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/join", authenticate, limitAuth, async (req, res, next) => {
+  try {
+    await prisma.$transaction((tx) =>
+      requestInvite(tx, req.body?.inviteKey, req.user),
+    );
+    return res.status(202).json({ pendingInvite: true });
+  } catch (error) {
+    if (error instanceof InviteError)
+      return res.status(error.status).json({ error: error.message });
+    if (error.code === "P2002")
+      return res
+        .status(409)
+        .json({ error: "Account or invitation already in use." });
+    next(error);
   }
 });
 
@@ -183,7 +193,7 @@ router.post("/login", limitAuth, async (req, res) => {
     if (
       !user ||
       user.passwordHash === "disabled" ||
-      ["password123", "12345678"].includes(password)
+      retiredPasswords.has(password)
     ) {
       return res.status(401).json({ error: "Invalid credentials." });
     }
@@ -232,6 +242,10 @@ router.patch("/password", authenticate, limitAuth, async (req, res) => {
       .status(400)
       .json({ error: "Current password and new password are required." });
   }
+  if (retiredPasswords.has(newPassword))
+    return res
+      .status(400)
+      .json({ error: "Choose a different password. This one is retired." });
   if (!validPassword(newPassword)) {
     return res.status(400).json({ error: passwordError });
   }

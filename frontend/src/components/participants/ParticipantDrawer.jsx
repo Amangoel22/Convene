@@ -1,3 +1,4 @@
+import { MemberName } from "@/components/common/MemberName";
 // Purpose: ParticipantDrawer implements this source module.
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, ChevronDown, Plus, X } from "lucide-react";
@@ -96,7 +97,11 @@ export function ParticipantDrawer({
               </span>
             </div>
             <h2 className="mt-1 type-2xl weight-bold text-token-primary">
-              {isIndividual ? member.name : `${team.team}: ${team.teamName}`}
+              {isIndividual ? (
+                <MemberName member={member} />
+              ) : (
+                `${team.team}: ${team.teamName}`
+              )}
             </h2>
             {isIndividual && (
               <p className="mt-0.5 type-xs weight-semibold text-token-secondary">
@@ -147,7 +152,7 @@ export function ParticipantDrawer({
         <div className="mt-6 grid gap-2.5 sm:grid-cols-2">
           {isIndividual ? (
             <>
-              <Info label="Name" value={member.name} />
+              <Info label="Name" value={<MemberName member={member} />} />
               <Info label="Phone Number" value={member.phone} />
               <Info label="Email" value={member.email} />
               <Info
@@ -160,7 +165,10 @@ export function ParticipantDrawer({
           ) : (
             <>
               <Info label="College" value={team.college} />
-              <Info label="Leader" value={team.leader.name} />
+              <Info
+                label="Leader"
+                value={<MemberName member={team.leader} />}
+              />
               <Info label="Contact (Leader)" value={team.leader.phone} />
               <Info label="Status" value={team.status || "Unconfirmed"} />
               <Info
@@ -190,13 +198,14 @@ export function ParticipantDrawer({
               >
                 <div className="flex items-center gap-3">
                   <UserAvatar
+                    member={m}
                     initials={m.initials}
                     image={m.avatar}
                     className="accent-surface-token text-token-accent"
                   />
                   <div className="min-w-0 flex-1">
                     <p className="truncate type-sm weight-bold text-token-primary">
-                      {m.name}
+                      <MemberName member={m} />
                     </p>
                     <p className="truncate type-xs weight-medium text-token-muted">
                       {m.email}

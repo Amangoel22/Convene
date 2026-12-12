@@ -194,7 +194,7 @@ export function SettingsPage() {
                   }
                   className="field-token w-full rounded-xl border border-token px-3 py-2 type-sm text-token-primary outline-none"
                   required
-                  minLength={field === "currentPassword" ? undefined : 15}
+                  minLength={field === "currentPassword" ? undefined : 8}
                 />
               </label>
             ))}

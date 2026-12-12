@@ -1,3 +1,4 @@
+import { MemberNames } from "@/components/common/MemberName";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 
 export function AssigneeStack({ people }) {
@@ -14,6 +15,7 @@ export function AssigneeStack({ people }) {
         {people.slice(0, 3).map((member) => (
           <UserAvatar
             key={member.id}
+            member={member}
             image={member.user?.avatarUrl}
             initials={member.name
               .split(" ")
@@ -28,7 +30,9 @@ export function AssigneeStack({ people }) {
       {people.length > 3 ? (
         "+" + (people.length - 3)
       ) : (
-        <span className="truncate">{names}</span>
+        <span className="truncate">
+          <MemberNames people={people} />
+        </span>
       )}
     </span>
   );

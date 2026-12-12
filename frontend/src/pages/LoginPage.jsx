@@ -89,7 +89,11 @@ export function LoginPage() {
 
       // ProtectedRoute loads the user's organizing events once after login.
       navigate(
-        isRegister && !data.joinedEventId ? "/onboarding" : "/dashboard",
+        data.pendingInvite
+          ? "/onboarding?join=1"
+          : isRegister
+            ? "/onboarding"
+            : "/dashboard",
       );
     } catch (err) {
       setError(err.message);
@@ -251,8 +255,8 @@ export function LoginPage() {
                   <input
                     type="password"
                     required
-                    minLength={15}
-                    placeholder="At least 15 characters"
+                    minLength={8}
+                    placeholder="At least 8 characters"
                     value={regPassword}
                     onChange={(e) => setRegPassword(e.target.value)}
                     className="h-10 w-full rounded-full field-token border border-token px-4 type-xs weight-semibold text-token-primary outline-none placeholder:text-token-muted"
@@ -283,7 +287,7 @@ export function LoginPage() {
                   <label className="type-xs weight-bold text-token-muted uppercase tracking-wider block mb-1">
                     Event Invite Key{" "}
                     <span className="normal-case weight-medium">
-                      (if provided)
+                      (optional, requires lead approval)
                     </span>
                   </label>
                   <input

@@ -186,11 +186,12 @@ test("registration accepts a valid invite", async () => {
   });
 
   assert.equal(response.statusCode, 201);
-  assert.equal(response.body.joinedEventId, event.id);
+  assert.equal(response.body.pendingInvite, true);
   assert.match(response.headers["set-cookie"][0], /HttpOnly/);
   assert.equal(response.body.token, undefined);
   createdUserIds.add(response.body.user.id);
 
+  await approveRequest(event, response.body.user);
   const membership = await prisma.eventMembership.findUnique({
     where: {
       unique_event_user: {
@@ -218,13 +219,17 @@ test("an invited crew member can open the organizing workspace without lead acce
   const auth = headers["set-cookie"][0].split(";")[0];
   const get = (path) =>
     request(app).get(path).set("Cookie", auth).set("X-Convene-Request", "1");
+  await approveRequest(event, body.user);
   const list = await get("/api/events").expect(200);
   assert.equal(list.body.events[0].isOrganizingTeam, true);
   assert.equal(list.body.events[0].accessLevel, "member");
   const detail = await get(`/api/events/${event.id}`).expect(200);
   assert.deepEqual(detail.body.event.participants, []);
   await get(`/api/participants/${event.id}/participants`).expect(200);
-  await get(`/api/events/${event.id}/organizing-teams`).expect(200);
+  const directory = await get(
+    `/api/events/${event.id}/organizing-teams`,
+  ).expect(200);
+  assert.equal(JSON.stringify(directory.body).includes("inviteKey"), false);
   await get(`/api/events/${event.id}/tasks`).expect(200);
   await get(`/api/events/${event.id}/duties`).expect(200);
   await request(app)
@@ -391,7 +396,7 @@ test("password change rejects a short new password", async () => {
   assert.equal(response.statusCode, 400);
   assert.equal(
     response.body.error,
-    "Use at least 15 characters and at most 72 UTF-8 bytes.",
+    "Use at least 8 characters and at most 72 UTF-8 bytes.",
   );
 });
 
@@ -445,4 +450,177 @@ after(async () => {
   }
 
   await prisma.$disconnect();
+});
+
+function join(user, inviteKey, extra = {}) {
+  return request(app)
+    .post("/api/auth/join")
+    .set("Authorization", "Bearer " + generateToken({ userId: user.id }))
+    .send({ inviteKey, ...extra });
+}
+
+test("joining needs authentication, a valid key and the stored account phone", async () => {
+  const { user } = await createTestUser();
+  const { member } = await createTestEventWithInvite({
+    invitePhone: "8888888888",
+  });
+  await request(app)
+    .post("/api/auth/join")
+    .send({ inviteKey: member.inviteKey })
+    .expect(401);
+  await request(app)
+    .post("/api/auth/login")
+    .send({ email: user.email, password: "wrong", inviteKey: member.inviteKey })
+    .expect(401);
+  for (const key of ["", null, "BADKEY", member.inviteKey])
+    await join(user, key, { phone: member.phone }).expect(400);
+  const missing = await createTestEventWithInvite({ invitePhone: null });
+  await join(user, missing.member.inviteKey).expect(400);
+  assert.equal(
+    await prisma.eventMembership.count({ where: { userId: user.id } }),
+    0,
+  );
+});
+
+test("a failed invite claim rolls back registration", async () => {
+  const email = uniqueValue("rollback") + "@example.test";
+  const { member } = await createTestEventWithInvite({ invitePhone: null });
+  await request(app)
+    .post("/api/auth/register")
+    .send({
+      name: "Test",
+      email,
+      phone: "9000000000",
+      password: "sample test passphrase",
+      inviteKey: member.inviteKey,
+    })
+    .expect(400);
+  assert.equal(await prisma.user.findUnique({ where: { email } }), null);
+});
+
+test("registration accepts eight characters and rejects seven or retired passwords", async () => {
+  const email = uniqueValue("password") + "@example.test";
+  const profile = { name: "Tester", email, phone: "9222222222" };
+  for (const password of ["abc1234", "12345678", "password123", "a".repeat(73)])
+    await request(app)
+      .post("/api/auth/register")
+      .send({ ...profile, password })
+      .expect(400);
+  const { body } = await request(app)
+    .post("/api/auth/register")
+    .send({ ...profile, password: "eight-OK" })
+    .expect(201);
+  createdUserIds.add(body.user.id);
+});
+
+const bearer = (user) => "Bearer " + generateToken({ userId: user.id });
+async function leadFor(event) {
+  const { user } = await createTestUser();
+  await prisma.eventMembership.create({
+    data: { userId: user.id, eventId: event.id, role: "organizer" },
+  });
+  await prisma.orgAccess.create({
+    data: { userId: user.id, eventId: event.id, accessLevel: "lead" },
+  });
+  return user;
+}
+const review = (event, lead, id, code, decision = "approve") =>
+  request(app)
+    .post(`/api/events/${event.id}/join-requests/${id}`)
+    .set("Authorization", bearer(lead))
+    .send({ decision, code });
+async function pendingFor(event, user, lead) {
+  const inbox = await request(app)
+    .get(`/api/events/${event.id}/organizing-teams`)
+    .set("Authorization", bearer(lead))
+    .expect(200);
+  const applicant = await request(app)
+    .get("/api/auth/join")
+    .set("Authorization", bearer(user))
+    .expect(200);
+  const code = applicant.body.requests.find((r) => r.event === event.name).code;
+  assert.ok(!JSON.stringify(inbox.body).includes(code));
+  return { id: inbox.body.requests[0].id, code };
+}
+async function approveRequest(event, user) {
+  const lead = await leadFor(event);
+  const { id, code } = await pendingFor(event, user, lead);
+  await request(app)
+    .get(`/api/events/${event.id}`)
+    .set("Authorization", bearer(user))
+    .expect(403);
+  await review(event, lead, id, "wrong").expect(400);
+  await review(event, lead, id, code).expect(200);
+  await review(event, lead, id, code).expect(404);
+}
+
+test("existing account gets access only in the approved event and cannot reuse a key", async () => {
+  const { user } = await createTestUser();
+  const a = await createTestEventWithInvite(),
+    b = await createTestEventWithInvite();
+  await join(user, a.member.inviteKey.toLowerCase(), {
+    eventId: b.event.id,
+    accessLevel: "lead",
+  }).expect(202);
+  await join(user, a.member.inviteKey).expect(202);
+  const lead = await leadFor(a.event),
+    other = await leadFor(b.event);
+  const { id, code } = await pendingFor(a.event, user, lead);
+  await review(b.event, other, id, code).expect(404);
+  await review(a.event, user, id, code).expect(403);
+  await review(a.event, lead, id, code).expect(200);
+  await join(user, a.member.inviteKey).expect(400);
+  const events = await request(app)
+    .get("/api/events")
+    .set("Authorization", bearer(user))
+    .expect(200);
+  assert.deepEqual(
+    events.body.events.map((e) => [e.id, e.accessLevel]),
+    [[a.event.id, "member"]],
+  );
+  await join(user, b.member.inviteKey).expect(202);
+  const next = await pendingFor(b.event, user, other);
+  await review(b.event, other, next.id, next.code).expect(200);
+  assert.equal(await prisma.orgAccess.count({ where: { userId: user.id } }), 2);
+});
+
+test("concurrent claims stay pending until approval, rejection rotates the key", async () => {
+  const { event, member } = await createTestEventWithInvite();
+  const accounts = await Promise.all([createTestUser(), createTestUser()]);
+  const results = await Promise.all(
+    accounts.map((a) => join(a.user, member.inviteKey)),
+  );
+  assert.deepEqual(results.map((r) => r.status).sort(), [202, 409]);
+  const winner = accounts[results.findIndex((r) => r.status === 202)].user;
+  const lead = await leadFor(event);
+  const { id, code } = await pendingFor(event, winner, lead);
+  await review(event, lead, id, null, "reject").expect(200);
+  await review(event, lead, id, code).expect(404);
+  await join(winner, member.inviteKey).expect(400);
+  assert.equal(
+    await prisma.eventMembership.count({ where: { eventId: event.id } }),
+    1,
+  );
+});
+
+test("expired or regenerated requests cannot be approved", async () => {
+  const { event, team, member } = await createTestEventWithInvite();
+  const { user } = await createTestUser(),
+    lead = await leadFor(event);
+  await join(user, member.inviteKey).expect(202);
+  const first = await pendingFor(event, user, lead);
+  await prisma.eventJoinRequest.update({
+    where: { id: first.id },
+    data: { expiresAt: new Date(0) },
+  });
+  await review(event, lead, first.id, first.code).expect(404);
+  await join(user, member.inviteKey).expect(202);
+  const second = await pendingFor(event, user, lead);
+  await request(app)
+    .patch(
+      `/api/events/${event.id}/organizing-teams/${team.id}/members/${member.id}/key`,
+    )
+    .set("Authorization", bearer(lead))
+    .expect(200);
+  await review(event, lead, second.id, second.code).expect(404);
 });

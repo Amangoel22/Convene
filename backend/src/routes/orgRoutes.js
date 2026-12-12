@@ -1,6 +1,11 @@
 // Purpose: orgRoutes implements this source module.
 import express from "express";
-import crypto from "node:crypto";
+import {
+  createInviteKey,
+  reviewInvite,
+  InviteError,
+} from "../utils/invites.js";
+import { limitAuth } from "../middlewares/security.js";
 import { prisma } from "../config/prisma.js";
 import {
   authenticate,
@@ -15,14 +20,36 @@ const memberInclude = {
     select: { id: true, name: true, email: true, phone: true, avatarUrl: true },
   },
 };
-const inviteAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-// Handles createInviteKey.
-function createInviteKey() {
-  return Array.from(
-    crypto.randomBytes(10),
-    (byte) => inviteAlphabet[byte % inviteAlphabet.length],
-  ).join("");
-}
+router.post(
+  "/:eventId/join-requests/:requestId",
+  authenticate,
+  authorizeEventMembership(["organizer"]),
+  authorizeOrgLead(),
+  limitAuth,
+  async (req, res, next) => {
+    const { decision, code } = req.body || {};
+    if (!["approve", "reject"].includes(decision))
+      return res.status(400).json({ error: "Choose approve or reject." });
+    try {
+      await prisma.$transaction((tx) =>
+        reviewInvite(
+          tx,
+          req.eventId,
+          req.params.requestId,
+          decision === "approve",
+          code,
+        ),
+      );
+      return res.json({ decision });
+    } catch (error) {
+      if (error instanceof InviteError)
+        return res.status(error.status).json({ error: error.message });
+      if (error.code === "P2002")
+        return res.status(409).json({ error: "Already linked to this event." });
+      next(error);
+    }
+  },
+);
 
 // Handles normalizeAccessLevel.
 function normalizeAccessLevel(value, fallback = "member") {
@@ -41,7 +68,10 @@ router.put(
     try {
       const member = await prisma.$transaction(async (tx) => {
         const where = { unique_event_org_member_user: { eventId, userId } };
-        const existing = await tx.orgMember.findUnique({ where, include: { ...memberInclude, orgTeam: true } });
+        const existing = await tx.orgMember.findUnique({
+          where,
+          include: { ...memberInclude, orgTeam: true },
+        });
         if (existing) return existing;
         const teamName = "Organizers";
         const team = await tx.orgTeam.upsert({
@@ -52,8 +82,13 @@ router.put(
         return tx.orgMember.upsert({
           where,
           create: {
-            eventId, userId, name, phone, orgTeamId: team.id,
-            inviteKey: createInviteKey(), accessLevel: "lead",
+            eventId,
+            userId,
+            name,
+            phone,
+            orgTeamId: team.id,
+            inviteKey: createInviteKey(),
+            accessLevel: "lead",
           },
           update: {},
           include: { ...memberInclude, orgTeam: true },
@@ -61,7 +96,9 @@ router.put(
       });
       return res.json({ member });
     } catch {
-      return res.status(500).json({ error: "Could not load your organizer profile." });
+      return res
+        .status(500)
+        .json({ error: "Could not load your organizer profile." });
     }
   },
 );
@@ -80,7 +117,47 @@ router.get(
         },
         orderBy: { name: "asc" },
       });
-      return res.json({ teams });
+      const access = await prisma.orgAccess.findUnique({
+        where: {
+          unique_event_org_access: {
+            eventId: req.eventId,
+            userId: req.user.id,
+          },
+        },
+      });
+      for (const team of teams)
+        for (const member of team.members)
+          if (
+            member.userId ||
+            access?.accessLevel !== "lead" ||
+            req.eventMembership.role !== "organizer"
+          )
+            delete member.inviteKey;
+      const requests =
+        access?.accessLevel === "lead" &&
+        req.eventMembership.role === "organizer"
+          ? await prisma.eventJoinRequest.findMany({
+              where: {
+                member: { eventId: req.eventId, userId: null },
+                expiresAt: { gt: new Date() },
+              },
+              select: {
+                id: true,
+                expiresAt: true,
+                user: { select: { name: true, email: true } },
+                member: {
+                  select: {
+                    id: true,
+                    name: true,
+                    phone: true,
+                    accessLevel: true,
+                    orgTeam: { select: { name: true } },
+                  },
+                },
+              },
+            })
+          : [];
+      return res.json({ teams, requests });
     } catch (error) {
       return res.status(500).json({
         error: "Failed to fetch organizing teams.",
@@ -286,9 +363,17 @@ router.patch(
       });
       if (!member)
         return res.status(404).json({ error: "Team member not found." });
-      const updated = await prisma.orgMember.update({
-        where: { id: member.id },
-        data: { inviteKey: createInviteKey() },
+      if (member.userId)
+        return res.status(409).json({ error: "This member already joined." });
+      const updated = await prisma.$transaction(async (tx) => {
+        const row = await tx.orgMember.update({
+          where: { id: member.id, userId: null },
+          data: { inviteKey: createInviteKey() },
+        });
+        await tx.eventJoinRequest.deleteMany({
+          where: { memberId: member.id },
+        });
+        return row;
       });
       return res.json({
         message: "Invite key regenerated.",
@@ -337,23 +422,43 @@ router.patch(
       });
       if (!existingMember)
         return res.status(404).json({ error: "Team member not found." });
-      const linkedUserId =
-        userId !== undefined ? userId || null : existingMember.userId;
+      if (userId !== undefined && userId !== existingMember.userId)
+        return res
+          .status(409)
+          .json({
+            error: "Use a separate invitation for a different account.",
+          });
+      const linkedUserId = existingMember.userId;
       const normalizedAccessLevel =
         linkedUserId === req.user.id
           ? "lead"
           : normalizeAccessLevel(accessLevel, existingMember.accessLevel);
-      const member = await prisma.orgMember.update({
-        where: { id: existingMember.id },
-        data: {
-          name: name.trim(),
-          phone: phone?.trim() || null,
-          userId: linkedUserId,
-          role: role || "member",
-          accessLevel: normalizedAccessLevel,
-          ...(orgTeamId ? { orgTeamId } : {}),
-        },
-        include: { user: { select: memberInclude.user.select } },
+      const rotate =
+        !linkedUserId &&
+        (phone !== existingMember.phone ||
+          normalizedAccessLevel !== existingMember.accessLevel ||
+          (orgTeamId && orgTeamId !== existingMember.orgTeamId));
+      const member = await prisma.$transaction(async (tx) => {
+        const row = await tx.orgMember.update({
+          where: {
+            id: existingMember.id,
+            userId: existingMember.userId,
+            inviteKey: existingMember.inviteKey,
+          },
+          data: {
+            name: name.trim(),
+            phone: phone?.trim() || null,
+            userId: linkedUserId,
+            role: role || "member",
+            accessLevel: normalizedAccessLevel,
+            ...(orgTeamId ? { orgTeamId } : {}),
+            ...(rotate ? { inviteKey: createInviteKey() } : {}),
+          },
+          include: { user: { select: memberInclude.user.select } },
+        });
+        if (rotate)
+          await tx.eventJoinRequest.deleteMany({ where: { memberId: row.id } });
+        return row;
       });
       if (linkedUserId) {
         await prisma.orgAccess.upsert({
@@ -439,7 +544,11 @@ router.delete(
       if (outcome === "missing")
         return res.status(404).json({ error: "Team member not found." });
       if (outcome === "self")
-        return res.status(409).json({ error: "You cannot remove yourself from the organizing team." });
+        return res
+          .status(409)
+          .json({
+            error: "You cannot remove yourself from the organizing team.",
+          });
       return res.json({ message: "Team member removed successfully." });
     } catch (error) {
       return res.status(500).json({

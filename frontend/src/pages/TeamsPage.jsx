@@ -1,3 +1,4 @@
+import { MemberName } from "@/components/common/MemberName";
 import { apiFetch } from "@/lib/api";
 import { notify } from "@/lib/notify";
 // Purpose: TeamsPage implements this source module.
@@ -56,6 +57,7 @@ function formatTeam(team) {
     slug: team.name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
     lead: {
       name: leadName,
+      userId: leadMember?.userId,
       role: leadRole,
       initials: leadName
         .split(" ")
@@ -198,13 +200,14 @@ function TeamDrawer({
             <div className="mt-3 flex items-center justify-between rounded-2xl surface-token border border-subtle-token p-4">
               <div className="flex items-center gap-3.5">
                 <UserAvatar
+                  member={team.lead}
                   initials={team.lead.initials}
                   image={team.lead.avatar}
                   className="h-11 w-11 type-xs accent-surface-token text-token-accent"
                 />
                 <div>
                   <p className="type-base weight-bold text-token-primary">
-                    {team.lead.name}
+                    <MemberName member={team.lead} />
                   </p>
                   <p className="type-xs weight-medium text-token-secondary">
                     {team.lead.role}
@@ -243,13 +246,14 @@ function TeamDrawer({
                 >
                   <div className="flex items-center gap-3.5 min-w-0">
                     <UserAvatar
+                      member={member}
                       initials={member.initials}
                       image={member.avatar}
                       className="h-9 w-9 type-10 accent-surface-token text-token-accent"
                     />
                     <div className="min-w-0">
                       <p className="type-sm weight-bold text-token-primary truncate">
-                        {member.name}
+                        <MemberName member={member} />
                       </p>
                       <p className="type-xs weight-medium text-token-muted truncate">
                         {member.userId ? "Joined" : "Invite pending"} ·{" "}
@@ -571,8 +575,9 @@ function InviteKeyModal({ member, onClose, onRegenerate }) {
     >
       <div className="space-y-5">
         <p className="type-sm text-token-secondary">
-          Share this key with {member.name}. They must enter it during
-          registration to join this event.
+          Share this key privately with <MemberName member={member} />. They can
+          enter it at registration or under Join Existing Event using the
+          invited phone number.
         </p>
         <div className="rounded-2xl border border-token-accent/20 accent-surface-token px-5 py-6 text-center">
           <p className="type-10 weight-bold uppercase tracking-widest text-token-secondary">
@@ -810,6 +815,10 @@ function EditMemberModal({ member, teams, onClose, onSave }) {
 // Renders organizing teams and member management.
 export function TeamsPage() {
   const [teams, setTeams] = useState([]);
+  const [requests, setRequests] = useState([]);
+  const [refresh, setRefresh] = useState(0);
+  const [reviewing, setReviewing] = useState(false);
+  const [notice, setNotice] = useState("");
   const [removing, setRemoving] = useState(null);
   const [search, setSearch] = useState("");
   const [leadFilter, setLeadFilter] = useState("All Leads");
@@ -832,14 +841,65 @@ export function TeamsPage() {
       if (eventsHydrated) setLoading(false);
       return;
     }
+    let active = true;
     setLoading(true);
+    setSelectedTeam(null);
+    setViewingMemberKey(null);
+    setRequests([]);
+    setTeams([]);
     apiFetch(`${API_BASE}/events/${activeEvent.id}/organizing-teams`)
       .then((res) => res.json().then((data) => ({ ok: res.ok, data })))
       .then(({ ok, data }) => {
-        if (ok) setTeams((data.teams || []).map(formatTeam));
+        if (!active) return;
+        if (!ok) throw new Error(data.error);
+        setTeams((data.teams || []).map(formatTeam));
+        setRequests(data.requests || []);
       })
-      .finally(() => setLoading(false));
-  }, [activeEvent?.id, eventsHydrated]);
+      .catch(() => {
+        if (active) setError("Could not load the team list.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeEvent?.id, eventsHydrated, refresh]);
+
+  async function review(request, decision, code) {
+    if (reviewing) return;
+    if (
+      decision === "reject" &&
+      !window.confirm("Reject this request and replace the invite key?")
+    )
+      return;
+    setReviewing(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await apiFetch(
+        API_BASE + "/events/" + activeEvent.id + "/join-requests/" + request.id,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ decision, code }),
+        },
+      );
+      const data = await res.json();
+      if (!res.ok)
+        throw new Error(data.error || "Could not review the request.");
+      setNotice(
+        decision === "approve"
+          ? "Member approved. They can now open this event."
+          : "Request rejected. Share the replacement key privately.",
+      );
+      setRefresh((n) => n + 1);
+    } catch (error) {
+      setError(error.message);
+    } finally {
+      setReviewing(false);
+    }
+  }
 
   const leadOptions = useMemo(() => {
     return ["All Leads", ...Array.from(new Set(teams.map((t) => t.lead.name)))];
@@ -850,10 +910,7 @@ export function TeamsPage() {
     return teams.filter((team) => {
       const matchesSearch =
         !query ||
-        tea[(m.name, m.email, m.phone)]
-          .join(" ")
-          .toLowerCase()
-          .includes(query) ||
+        team.name.toLowerCase().includes(query) ||
         team.lead.name.toLowerCase().includes(query) ||
         team.members.some((m) =>
           [m.name, m.email, m.phone].join(" ").toLowerCase().includes(query),
@@ -989,6 +1046,7 @@ export function TeamsPage() {
     setTeams(nextTeams);
     const nextTeam = nextTeams.find((team) => team.id === selectedTeam.id);
     setSelectedTeam(nextTeam);
+    setRequests((list) => list.filter((r) => r.member.id !== member.id));
     setViewingMemberKey(nextTeam.members.find((item) => item.id === member.id));
   };
 
@@ -1016,6 +1074,11 @@ export function TeamsPage() {
       },
     );
     if (res.ok) {
+      const saved = await res.json();
+      if (saved.member.inviteKey !== editingMember.inviteKey)
+        setRequests((list) =>
+          list.filter((r) => r.member.id !== editingMember.id),
+        );
       const moved = teams
         .map((team) =>
           team.id === editingMember.orgTeamId
@@ -1035,6 +1098,7 @@ export function TeamsPage() {
                   ...team.members,
                   {
                     ...editingMember,
+                    ...saved.member,
                     name: name.trim(),
                     phone,
                     role,
@@ -1064,7 +1128,7 @@ export function TeamsPage() {
         <div>
           <PageTitle>Teams</PageTitle>
           <p className="mt-1 type-sm text-token-secondary weight-medium">
-            Coordinate organizing teams and monitor responsibilities.
+            Red names indicate members who have not joined this event.
           </p>
         </div>
         {isLead && !eventIsComplete && (
@@ -1081,6 +1145,82 @@ export function TeamsPage() {
         )}
       </div>
 
+      {isLead && (
+        <section className="space-y-3" aria-label="Join requests">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="type-sm weight-bold">
+              Join requests ({requests.length})
+            </h2>
+            <button
+              className="type-xs weight-bold text-token-accent"
+              disabled={loading || reviewing}
+              onClick={() => {
+                setRefresh((n) => n + 1);
+                setError("");
+                setNotice("");
+              }}
+            >
+              Refresh requests
+            </button>
+          </div>
+          {notice && (
+            <p role="status" className="type-sm">
+              {notice}
+            </p>
+          )}
+          {requests.map((request) => (
+            <form
+              className="rounded-2xl border border-token surface-token p-4 space-y-3"
+              key={request.id}
+              onSubmit={(e) => {
+                e.preventDefault();
+                review(request, "approve", e.currentTarget.elements.code.value);
+              }}
+            >
+              <div className="type-sm weight-bold">
+                <MemberName member={{ ...request.member, userId: null }} /> ·{" "}
+                {request.member.orgTeam.name} · {request.member.accessLevel}{" "}
+                access
+              </div>
+              <p className="type-xs break-words">
+                Account requesting access — {request.user.name} (
+                {request.user.email})
+              </p>
+              <p className="type-xs text-token-secondary">
+                Contact the invited person directly at {request.member.phone} or
+                in person. Confirm the account email and ask for the code on
+                their screen. Do not rely on the requester's message alone.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  className="field-token rounded-xl border border-token px-3 py-2 type-sm uppercase"
+                  name="code"
+                  aria-label="Confirmation code"
+                  placeholder="Confirmation code"
+                  required
+                  minLength={10}
+                  maxLength={10}
+                  autoComplete="off"
+                />
+                <button
+                  disabled={reviewing}
+                  className="rounded-xl bg-token-accent text-token-inverse px-4 py-2 type-xs weight-bold"
+                >
+                  Approve
+                </button>
+                <button
+                  disabled={reviewing}
+                  className="text-token-error type-xs weight-bold px-3"
+                  type="button"
+                  onClick={() => review(request, "reject")}
+                >
+                  Reject
+                </button>
+              </div>
+            </form>
+          ))}
+        </section>
+      )}
       {/* Search Bar */}
       <div className="flex flex-wrap items-center gap-3 lg:flex-nowrap">
         <div className="flex h-9 min-w-[240px] flex-1 items-center gap-2 rounded-full field-token border border-token px-3.5 type-xs weight-medium text-token-primary focus-within:ring-1 focus-within:ring-token-accent">
@@ -1141,7 +1281,7 @@ export function TeamsPage() {
                     <p className="type-xs weight-semibold text-token-muted truncate mt-0.5">
                       Lead:{" "}
                       <span className="text-token-secondary">
-                        {team.lead.name}
+                        <MemberName member={team.lead} />
                       </span>
                     </p>
                   </div>
@@ -1160,6 +1300,7 @@ export function TeamsPage() {
                         title={`${m.name} (${m.role})`}
                       >
                         <UserAvatar
+                          member={m}
                           initials={m.initials}
                           image={m.avatar}
                           className="h-7 w-7 type-10 accent-surface-token text-token-accent"
@@ -1222,8 +1363,8 @@ export function TeamsPage() {
         title="Remove team member"
       >
         <p className="type-sm">
-          Remove {removing?.name} from {activeEvent?.name}? They will lose
-          organizing access for this event.
+          Remove <MemberName member={removing} /> from {activeEvent?.name}? They
+          will lose organizing access for this event.
         </p>
         <div className="mt-5 flex justify-end gap-2">
           <GlassButton onClick={() => setRemoving(null)}>Cancel</GlassButton>

@@ -1183,3 +1183,11 @@ dialog[open],
 [data-drawer-backdrop] + aside .overflow-y-auto {
   overscroll-behavior: contain;
 }
+
+/* Keep pending roster names distinct from event check-in status. */
+.pending-member, [data-registration="pending"] {
+  color: #b4232b !important;
+}
+[data-convene-palette^="dark"] [data-registration="pending"] {
+  color: #ff858d !important;
+}

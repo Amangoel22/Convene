@@ -1,3 +1,4 @@
+import { MemberName } from "@/components/common/MemberName";
 import { apiFetch } from "@/lib/api";
 import { useSearchParams } from "react-router-dom";
 import { notify } from "@/lib/notify";
@@ -547,11 +548,14 @@ export function DutiesPage() {
                       className="flex items-center gap-3 rounded-2xl surface-token p-3"
                     >
                       <UserAvatar
+                        member={member}
                         initials={member.initials}
                         className="h-8 w-8 type-xs accent-surface-token text-token-accent"
                       />
                       <div>
-                        <p className="type-xs weight-bold">{member.name}</p>
+                        <p className="type-xs weight-bold">
+                          <MemberName member={member} />
+                        </p>
                         <p className="type-10 weight-medium text-token-muted">
                           {member.role}
                         </p>

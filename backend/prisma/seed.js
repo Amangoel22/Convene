@@ -36,11 +36,11 @@ async function main() {
   if (
     process.env.NODE_ENV === "production" ||
     !password ||
-    password.trim().length < 15 ||
+    password.trim().length < 8 ||
     Buffer.byteLength(password) > 72
   )
     throw new Error(
-      "Development only. Set SEED_ORGANIZER_PASSWORD (15 characters minimum, 72 bytes maximum).",
+      "Development only. Set SEED_ORGANIZER_PASSWORD (8 characters minimum, 72 bytes maximum).",
     );
   const passwordHash = await bcrypt.hash(password, 10);
   console.log("🌱 Starting Convene Database Seeding...");

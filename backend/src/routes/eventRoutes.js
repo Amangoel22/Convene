@@ -36,8 +36,7 @@ router.get("/", authenticate, async (req, res) => {
     return res.json({
       events: memberships.map((membership) => {
         const { orgAccess, ...event } = membership.event;
-        const accessLevel =
-          orgAccess[0]?.accessLevel || "member";
+        const accessLevel = orgAccess[0]?.accessLevel || "member";
         return {
           ...event,
           userRole: membership.role,
@@ -198,12 +197,30 @@ router.get(
       });
       if (!event) return res.status(404).json({ error: "Event not found." });
       const { orgAccess, ...eventData } = event;
+      // Imported participant rows may point at disabled placeholders.
+      // Return only registration status, never password hashes.
+      const people = [
+        ...(event.participants || []),
+        ...(event.participantTeams || []).flatMap((team) => team.members),
+      ];
+      if (people.length) {
+        const disabled = await prisma.user.findMany({
+          where: {
+            id: { in: [...new Set(people.map((person) => person.userId))] },
+            passwordHash: "disabled",
+          },
+          select: { id: true },
+        });
+        const pending = new Set(disabled.map((user) => user.id));
+        for (const person of people)
+          if (person.user)
+            person.user.registered = !pending.has(person.user.id);
+      }
       return res.json({
         event: eventData,
         isOrganizingTeam,
         userRole: req.eventMembership.role,
-        accessLevel:
-          orgAccess[0]?.accessLevel || "member",
+        accessLevel: orgAccess[0]?.accessLevel || "member",
       });
     } catch (error) {
       return res

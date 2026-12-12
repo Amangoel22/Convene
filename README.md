@@ -370,3 +370,13 @@ Backend integration tests create and delete records. Set `DATABASE_URL` to a ded
 - [Deployment](docs/08-deployment.md)
 - [Import/export](docs/09-import-export.md)
 - [Themes and UI](docs/10-themes.md)
+
+## Joining an organizing team
+
+Each key belongs to one roster entry for one event. Use it at registration or sign in and choose **Join Existing Event** in the event menu. The account phone must match the roster. Missing or incorrect numbers require correction by a lead. Registration alone does not verify ownership of a phone number.
+
+The applicant receives a private confirmation code under **Join Existing Event**. A lead opens **Teams → Refresh requests**, contacts the person in person or through a previously known channel, confirms the account email and enters the code. Check the access level before approving. Never rely on an unsolicited message containing a code. Requests expire after 24 hours. Rejecting a request or regenerating the key invalidates the request and replaces the key. Approval applies only to the indicated event. Once approved, the applicant refreshes and selects that event without using a key again.
+
+Red names identify unlinked crew or imported participant placeholders. A crew member may already have a Convene account while awaiting approval for this event. Participant check-in and organizing access are separate.
+
+Before deploying, apply the event join requests migration and regenerate the Prisma client. Keep JWT_SECRET consistent across API instances. Newly set passwords must have at least eight characters and fit within 72 UTF-8 bytes. Retired shared passwords are blocked.

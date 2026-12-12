@@ -1,3 +1,4 @@
+import { MemberName } from "@/components/common/MemberName";
 import { apiFetch } from "@/lib/api";
 import { useState } from "react";
 import { useAppStore } from "@/store/useAppStore";
@@ -71,8 +72,8 @@ export function AssigneePicker({
       {value.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {value.map((id) => {
-            const name =
-              members.find((member) => member.id === id)?.name || "Member";
+            const selected = members.find((member) => member.id === id);
+            const name = selected?.name || "Member";
             return (
               <button
                 key={id}
@@ -81,7 +82,7 @@ export function AssigneePicker({
                 onClick={() => onChange(value.filter((other) => other !== id))}
                 className="rounded-full px-2.5 py-1 accent-surface-token text-token-accent type-xs"
               >
-                {name} ×
+                <MemberName member={selected}>{name}</MemberName> ×
               </button>
             );
           })}
@@ -135,7 +136,7 @@ export function AssigneePicker({
               }}
             />
             <span>
-              {member.name} · {member.teamName}
+              <MemberName member={member} /> · {member.teamName}
             </span>
           </label>
         ))}

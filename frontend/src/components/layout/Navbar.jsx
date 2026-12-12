@@ -153,6 +153,13 @@ export function Navbar({ onMenuOpen }) {
                 )}
                 <div className="mt-2 pt-2 border-t border-subtle-token space-y-1">
                   <Link
+                    to="/onboarding?join=1"
+                    onClick={() => setDropdownOpen(false)}
+                    className="flex items-center gap-2 rounded-xl px-3 py-1.5 type-xs weight-bold text-token-accent hover:accent-surface-token"
+                  >
+                    <Plus size={14} /> Join Existing Event
+                  </Link>
+                  <Link
                     to="/onboarding"
                     onClick={() => setDropdownOpen(false)}
                     className="flex items-center gap-2 rounded-xl px-3 py-1.5 type-xs weight-bold text-token-accent hover:accent-surface-token transition-colors"

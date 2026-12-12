@@ -1,6 +1,6 @@
 // Purpose: auth implements this source module.
 import "dotenv/config";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
 
@@ -14,6 +14,14 @@ if (!strong && !["development", "test"].includes(process.env.NODE_ENV))
 if (!strong)
   console.warn("Using ephemeral development key. Sessions expire on restart.");
 const JWT_SECRET = strong ? secret : randomBytes(32);
+// A short-lived code shown only to the signed-in applicant. No plaintext code is stored.
+export function confirmationCode(requestId) {
+  return createHmac("sha256", JWT_SECRET)
+    .update("event-join:" + requestId)
+    .digest("hex")
+    .slice(0, 10)
+    .toUpperCase();
+}
 const minutes = Number(process.env.SESSION_MINUTES ?? 60);
 if (!Number.isInteger(minutes) || minutes < 1 || minutes > 120)
   throw new Error("SESSION_MINUTES must be 1–120");

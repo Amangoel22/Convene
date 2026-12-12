@@ -10,7 +10,15 @@ import {
 import { createWorkbookBuffer } from "../utils/workbook.js";
 
 const router = express.Router();
-const memberInclude = {
+const memberSelect = {
+  id: true,
+  eventId: true,
+  orgTeamId: true,
+  userId: true,
+  name: true,
+  phone: true,
+  role: true,
+  accessLevel: true,
   user: {
     select: { id: true, name: true, email: true, phone: true, avatarUrl: true },
   },
@@ -19,8 +27,8 @@ const memberInclude = {
 
 const taskInclude = {
   orgTeam: true,
-  assignedOrgMember: { include: memberInclude },
-  additionalMembers: { include: memberInclude },
+  assignedOrgMember: { select: memberSelect },
+  additionalMembers: { select: memberSelect },
 };
 
 function assignees(task) {
@@ -28,7 +36,7 @@ function assignees(task) {
 }
 
 // Keep the first assignee in the original column for existing tasks and clients.
-async function resolveAssignments(body, eventId, user) {
+async function resolveAssignments(body, eventId) {
   const ids =
     body.assignedOrgMemberIds ??
     (body.assignedOrgMemberId ? [body.assignedOrgMemberId] : []);
@@ -40,9 +48,6 @@ async function resolveAssignments(body, eventId, user) {
   });
   if (members.length !== unique.length) return null;
   const first = members.find((member) => member.id === unique[0]);
-  for (const member of members) {
-    await linkMatchingSelf(member, user.id, user.phone);
-  }
   return {
     assignedOrgMemberId: first?.id || null,
     orgTeamId: first?.orgTeamId || null,
@@ -65,26 +70,6 @@ const TASK_WORKBOOK_HEADERS = [
   "Updated At",
 ];
 
-// Links an explicitly self-assigned pending member to the authenticated account.
-async function linkMatchingSelf(member, userId, userPhone) {
-  if (
-    member?.userId ||
-    !userPhone ||
-    member.phone?.replace(/\D/g, "") !== userPhone.replace(/\D/g, "")
-  )
-    return member;
-  const existingLink = await prisma.orgMember.findFirst({
-    where: { eventId: member.eventId, userId, NOT: { id: member.id } },
-    select: { id: true },
-  });
-  if (existingLink) return member;
-  return prisma.orgMember.update({
-    where: { id: member.id },
-    data: { userId },
-  });
-}
-
-// Handles router.get.
 router.get(
   "/:eventId/tasks",
   authenticate,
@@ -181,11 +166,7 @@ router.post(
     if (priority !== undefined && !validPriorities.includes(priority))
       return res.status(400).json({ error: "Invalid task priority." });
     try {
-      const assignment = await resolveAssignments(
-        req.body,
-        req.params.eventId,
-        req.user,
-      );
+      const assignment = await resolveAssignments(req.body, req.params.eventId);
       if (!assignment)
         return res
           .status(400)
@@ -334,11 +315,7 @@ router.patch("/:taskId", authenticate, async (req, res) => {
       assignedOrgMemberId !== undefined ||
       req.body.assignedOrgMemberIds !== undefined
     ) {
-      const assignment = await resolveAssignments(
-        req.body,
-        task.eventId,
-        req.user,
-      );
+      const assignment = await resolveAssignments(req.body, task.eventId);
       if (!assignment)
         return res
           .status(400)

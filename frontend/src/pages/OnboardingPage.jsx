@@ -18,7 +18,7 @@ import {
   Zap,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { ConveneMark } from "@/components/brand/ConveneMark";
 import { useAppStore } from "@/store/useAppStore";
 import {
@@ -254,8 +254,15 @@ export function OnboardingPage() {
   }, [themePalette]);
 
   // Steps: 1 = Path Selection, 2 = Event Details / Existing Selection, 3 = Schedule & Timeline
-  const [step, setStep] = useState(1);
-  const [setupMode, setSetupMode] = useState("new"); // "new" | "existing"
+  const [params] = useSearchParams();
+  const joining = params.get("join") === "1";
+  const [step, setStep] = useState(joining ? 2 : 1);
+  const [requests, setRequests] = useState([]);
+  const [reloadRequests, setReloadRequests] = useState(0);
+  const [inviteKey, setInviteKey] = useState("");
+  const [claiming, setClaiming] = useState(false);
+  const [joinError, setJoinError] = useState("");
+  const [setupMode, setSetupMode] = useState(joining ? "existing" : "new"); // "new" | "existing"
 
   // Step 2 Form States
   const [eventName, setEventName] = useState("");
@@ -317,6 +324,47 @@ export function OnboardingPage() {
     setSetupMode(mode);
     setStep(2);
   };
+
+  useEffect(() => {
+    if (step !== 2 || setupMode !== "existing") return;
+    let active = true;
+    apiFetch(API_BASE + "/auth/join")
+      .then(async (res) => {
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+        if (active) setRequests(data.requests);
+      })
+      .catch(() => {
+        if (active)
+          setJoinError("Could not load requests. Refresh to try again.");
+      });
+    return () => {
+      active = false;
+    };
+  }, [step, setupMode, API_BASE, reloadRequests]);
+
+  async function joinEvent(event) {
+    event.preventDefault();
+    if (claiming) return;
+    setClaiming(true);
+    setJoinError("");
+    try {
+      const response = await apiFetch(API_BASE + "/auth/join", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ inviteKey: inviteKey.trim() }),
+      });
+      const result = await response.json();
+      if (!response.ok)
+        throw new Error(result.error || "Could not join the event.");
+      setInviteKey("");
+      setReloadRequests((n) => n + 1);
+    } catch (error) {
+      setJoinError(error.message);
+    } finally {
+      setClaiming(false);
+    }
+  }
 
   const handleSelectExistingEvent = (event) => {
     setActiveEvent(event);
@@ -633,13 +681,13 @@ export function OnboardingPage() {
                       <Globe size={24} strokeWidth={2.5} />
                     </div>
                     <h3 className="mt-4 type-base weight-bold text-token-primary">
-                      Open Existing Event
+                      Join Existing Event
                     </h3>
                     <p className="mt-1.5 type-xs weight-medium text-token-secondary leading-relaxed">
-                      Choose an event where you are on the organizing team.
+                      Use your invite key or open an event you already joined.
                     </p>
                     <div className="mt-4 flex items-center gap-1.5 type-xs weight-bold text-token-accent">
-                      <span>Select Assigned Event</span>
+                      <span>Join or open event</span>
                       <ArrowRight size={14} />
                     </div>
                   </div>
@@ -679,12 +727,12 @@ export function OnboardingPage() {
                   <div>
                     <h2 className="type-2xl weight-bold tracking-tight text-token-primary">
                       {setupMode === "existing"
-                        ? "Select Your Event"
+                        ? "Join Existing Event"
                         : "Basic Event Details"}
                     </h2>
                     <p className="type-xs weight-medium text-token-secondary">
                       {setupMode === "existing"
-                        ? "Choose an event below to open your crew dashboard."
+                        ? "Already joined? Open your event below without entering the key again."
                         : "Enter primary event identification details."}
                     </p>
                   </div>
@@ -692,6 +740,77 @@ export function OnboardingPage() {
 
                 {setupMode === "existing" ? (
                   <div className="space-y-3 pt-2">
+                    {requests.map((request) => (
+                      <div
+                        key={request.code}
+                        className="rounded-2xl border border-token p-4 space-y-2"
+                        role="status"
+                      >
+                        <h3 className="type-sm weight-bold">
+                          Awaiting approval · {request.event} / {request.team}
+                        </h3>
+                        <p className="type-xs text-token-secondary">
+                          Give this code directly to your event lead in person
+                          or through your usual contact. It expires{" "}
+                          {new Date(request.expiresAt).toLocaleString()}.
+                        </p>
+                        <strong className="block font-mono tracking-widest text-token-accent">
+                          {request.code}
+                        </strong>
+                        <button
+                          type="button"
+                          className="type-xs weight-bold underline"
+                          onClick={() =>
+                            window.location.assign("/onboarding?join=1")
+                          }
+                        >
+                          Refresh after approval
+                        </button>
+                      </div>
+                    ))}
+                    <form
+                      className="space-y-3 rounded-2xl border border-token p-4"
+                      onSubmit={joinEvent}
+                    >
+                      <label
+                        className="block type-sm weight-bold text-token-primary"
+                        htmlFor="join-key"
+                      >
+                        Event invite key
+                      </label>
+                      <p className="type-xs text-token-secondary">
+                        Use the key for this event and the account with the
+                        invited phone number. Your lead must confirm your
+                        request before you can enter.
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <input
+                          id="join-key"
+                          className="min-w-0 flex-1 field-token rounded-xl border border-token p-3 type-sm uppercase"
+                          autoComplete="off"
+                          placeholder="10-character key"
+                          required
+                          minLength={10}
+                          maxLength={10}
+                          value={inviteKey}
+                          onChange={(e) =>
+                            setInviteKey(e.target.value.toUpperCase())
+                          }
+                        />
+                        <button
+                          type="submit"
+                          disabled={claiming}
+                          className="rounded-xl px-4 py-2 bg-token-accent text-token-inverse weight-bold type-sm"
+                        >
+                          {claiming ? "Sending…" : "Request access"}
+                        </button>
+                      </div>
+                      {joinError && (
+                        <p role="alert" className="type-xs text-token-error">
+                          {joinError}
+                        </p>
+                      )}
+                    </form>
                     {events.length > 0 ? (
                       events.map((evt) => (
                         <div
@@ -710,7 +829,9 @@ export function OnboardingPage() {
                               <p className="type-xs weight-medium text-token-secondary">
                                 {evt.type} • {evt.duration || "Live"} •{" "}
                                 <span className="text-token-accent weight-semibold">
-                                  {evt.role || "Organizer"}
+                                  {evt.accessLevel === "lead"
+                                    ? "Organizer"
+                                    : "Member"}
                                 </span>
                               </p>
                             </div>
@@ -724,7 +845,8 @@ export function OnboardingPage() {
                     ) : (
                       <div className="rounded-2xl border border-token surface-token p-6 text-center space-y-3">
                         <p className="type-sm text-token-secondary">
-                          This account is not on an organizing team yet.
+                          No approved events yet. Refresh after your lead
+                          confirms your code.
                         </p>
                         <button
                           type="button"

@@ -12,7 +12,15 @@ const router = express.Router();
 
 const assignmentInclude = {
   orgMember: {
-    include: {
+    select: {
+      id: true,
+      eventId: true,
+      orgTeamId: true,
+      userId: true,
+      name: true,
+      phone: true,
+      role: true,
+      accessLevel: true,
       user: {
         select: {
           id: true,

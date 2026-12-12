@@ -1,3 +1,4 @@
+import { MemberNames } from "@/components/common/MemberName";
 import { apiFetch } from "@/lib/api";
 import { AssigneeStack } from "@/components/common/AssigneeStack";
 import { notify } from "@/lib/notify";
@@ -83,7 +84,7 @@ function dateInputValue(value) {
 }
 
 // Renders a labeled select control for filtering records.
-function SelectFilter({ value, onChange, options, label }) {
+function SelectFilter({ value, onChange, options, label, pending }) {
   return (
     <label className="filter-chip flex h-9 shrink-0 items-center rounded-full field-token border border-token pl-3 type-xs weight-semibold text-token-secondary">
       <span className="sr-only">{label}</span>
@@ -94,6 +95,7 @@ function SelectFilter({ value, onChange, options, label }) {
       >
         {options.map((option) => (
           <option
+            data-registration={pending?.has(option) ? "pending" : undefined}
             key={option}
             value={option}
             className="surface-card-token text-token-primary"
@@ -248,6 +250,7 @@ function TaskDrawer({
           {/* Assignee Box */}
           <div className="flex items-center gap-3 rounded-2xl surface-token p-3.5 border border-subtle-token">
             <UserAvatar
+              member={task.assigned[0]}
               initials={task.assignee.initials}
               image={task.assignee.avatar}
               className="h-9 w-9 type-xs accent-surface-token text-token-accent"
@@ -257,7 +260,11 @@ function TaskDrawer({
                 Assigned members
               </p>
               <p className="type-sm weight-bold text-token-primary truncate">
-                {task.assignee.name}
+                {task.assigned.length ? (
+                  <MemberNames people={task.assigned} />
+                ) : (
+                  "Unassigned"
+                )}
               </p>
             </div>
             <span className="type-xs weight-bold text-token-accent font-mono">
@@ -281,6 +288,7 @@ function TaskDrawer({
                   setDraftTask({
                     ...task,
                     assignedOrgMemberIds: ids,
+                    assigned: selected,
                     department: selected[0]?.teamName || "Unassigned",
                     assignee: {
                       name:
@@ -1039,6 +1047,15 @@ export function TasksPage() {
             value={assignee}
             onChange={setAssignee}
             options={assigneeOptions}
+            pending={
+              new Set(
+                tasksList.flatMap((t) =>
+                  t.assigned
+                    .filter((m) => m.userId === null)
+                    .map((m) => m.name),
+                ),
+              )
+            }
           />
         </div>
 

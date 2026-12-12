@@ -1,3 +1,4 @@
+import { MemberName } from "@/components/common/MemberName";
 import { apiFetch } from "@/lib/api";
 import { FileDown, FileUp, Plus, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -76,6 +77,7 @@ export function ParticipantsPage() {
             t.members?.find((m) => m.role === "lead") || t.members?.[0];
           const leader = leadMember?.user
             ? {
+                registered: leadMember.user.registered,
                 name: leadMember.user.name,
                 email: leadMember.user.email,
                 phone: leadMember.user.phone || "N/A",
@@ -97,6 +99,7 @@ export function ParticipantsPage() {
             return {
               id: registration?.id,
               userId,
+              registered: m.user?.registered,
               name: m.user?.name || "Participant",
               email: m.user?.email || "participant@convene.test",
               phone: m.user?.phone || "N/A",
@@ -142,6 +145,7 @@ export function ParticipantsPage() {
               status: memberStatus,
               notes: pNotes,
               leader: {
+                registered: ep.user.registered,
                 name: ep.user.name,
                 email: ep.user.email,
                 phone: ep.user.phone || "N/A",
@@ -153,6 +157,7 @@ export function ParticipantsPage() {
                 {
                   id: ep.id,
                   userId: ep.user.id,
+                  registered: ep.user.registered,
                   name: ep.user.name,
                   email: ep.user.email,
                   phone: ep.user.phone || "N/A",
@@ -541,12 +546,18 @@ export function ParticipantsPage() {
                   </span>
                   <div className="flex flex-wrap items-baseline gap-2">
                     <h3 className="type-base weight-bold text-token-primary">
-                      {team.teamName}
+                      {team.standalone ? (
+                        <MemberName member={team.leader}>
+                          {team.teamName}
+                        </MemberName>
+                      ) : (
+                        team.teamName
+                      )}
                     </h3>
                     <span className="type-xs weight-semibold text-token-secondary">
                       • Leader:{" "}
                       <strong className="text-token-primary weight-bold">
-                        {team.leader.name}
+                        <MemberName member={team.leader} />
                       </strong>{" "}
                       • {team.members.length} Members
                     </span>
@@ -595,7 +606,7 @@ export function ParticipantsPage() {
                     >
                       <div className="flex items-center min-w-0">
                         <p className="weight-bold text-token-primary [overflow-wrap:anywhere]">
-                          {member.name}
+                          <MemberName member={member} />
                         </p>
                       </div>
 

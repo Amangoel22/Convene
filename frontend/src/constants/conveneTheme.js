@@ -39,6 +39,20 @@ export const CONVENE_THEME_OPTIONS = [
     swatch: "#3B6FD4",
   },
   {
+    id: "dark-midnight",
+    label: "Midnight",
+    description: "Navy, slate, and sky blue",
+    swatch: "#8abaff",
+    dark: true,
+  },
+  {
+    id: "dark-graphite",
+    label: "Graphite",
+    description: "Charcoal and soft sage",
+    swatch: "#b1cebb",
+    dark: true,
+  },
+  {
     id: "dark-ember",
     label: "Ember",
     description: "Espresso and apricot",

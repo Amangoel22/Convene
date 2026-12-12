@@ -163,7 +163,7 @@ Event dashboard ──> schedule, venues, assigned work, QR/check-in context
 Choose a theme from the navbar palette or Settings. The choice is saved on the current device.
 
 - **Light** — Warm Copper, Forest Authority, Obsidian Copper, Plum Prestige, Nordic Marigold and Blue Daylight.
-- **Dark** — Ember (espresso and apricot), Grove (pine and mint) and Orchid (plum and pink).
+- **Dark** — Midnight (navy and sky blue), Graphite (charcoal and sage), Ember (espresso and apricot), Grove (pine and mint) and Orchid (plum and pink).
 
 - Themes: `frontend/src/constants/conveneTheme.js`
 - Shared colors: `frontend/src/constants/colors.js`

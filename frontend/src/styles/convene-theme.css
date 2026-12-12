@@ -713,3 +713,83 @@ html[data-convene-palette^="dark-"] .app-content-container :focus-visible {
 html[data-convene-palette^="dark-"] progress {
   accent-color: var(--color-primary-accent);
 }
+
+html[data-theme="convene"][data-convene-palette="dark-midnight"] {
+  --color-bg-primary: #101622;
+  --color-bg-secondary: #192231;
+  --color-sidebar: #141c29;
+  --color-hover: #233044;
+  --color-selected: #243955;
+  --color-border: #324157;
+  --color-primary-accent: #8abaff;
+  --color-text-primary: #e8eef7;
+  --color-text-secondary: #bfccde;
+  --color-text-muted: #a1b1c8;
+  --color-success: #77d9b5;
+  --color-gold: #f1c77c;
+  --color-error: #ff989f;
+  --color-app-glow: #659fff08;
+  --page-title-end: #c4daff;
+}
+
+/* Graphite keeps color concentrated on actions and status text. */
+html[data-theme="convene"][data-convene-palette="dark-graphite"] {
+  --color-bg-primary: #191b1c;
+  --color-bg-secondary: #222526;
+  --color-sidebar: #1e2021;
+  --color-hover: #2b2f30;
+  --color-primary-accent: #b1cebb;
+  --color-text-primary: #e4e7e5;
+  --color-text-secondary: #c3c9c6;
+  --color-text-muted: #a3aba7;
+  --color-success: #86cba9;
+  --color-error: #e9a19d;
+  --color-gold: #dbbc84;
+  --color-border: #383d3e;
+  --color-selected: #303c36;
+  --color-app-glow: transparent;
+  --page-title-end: var(--color-text-primary);
+}
+
+html[data-convene-palette="dark-graphite"] .workspace-page-title {
+  font-size: 1.875rem !important;
+  font-weight: 650 !important;
+  letter-spacing: -0.035em !important;
+}
+html[data-convene-palette="dark-graphite"] .app-background :is(nav a, .filter-chip, .participants-page button.rounded-full, .participant-filters .field-token) {
+  border-radius: 0.625rem;
+}
+html[data-convene-palette="dark-graphite"] .app-background .rounded-3xl.surface-card-token {
+  border-radius: 0.875rem;
+  box-shadow: none;
+}
+html[data-convene-palette="dark-graphite"] .app-background :focus-visible {
+  outline: 2px solid var(--color-primary-accent);
+  outline-offset: -2px;
+}
+html[data-convene-palette="dark-graphite"] .participants-page > :not(:last-child) {
+  margin-block-end: 1.25rem;
+}
+html[data-convene-palette="dark-graphite"] .participant-summary {
+  gap: 0.625rem;
+}
+html[data-convene-palette="dark-graphite"] .participant-summary button {
+  padding: 0.75rem 1rem;
+  border-color: var(--color-border) !important;
+}
+html[data-convene-palette="dark-graphite"] .participant-summary button[aria-pressed="true"] {
+  background-color: var(--color-selected) !important;
+  box-shadow: inset 3px 0 var(--color-primary-accent) !important;
+}
+html[data-convene-palette="dark-graphite"] .participant-summary button p:last-child {
+  color: var(--color-text-primary) !important;
+  font-variant-numeric: tabular-nums;
+  font-size: 1.35rem;
+}
+html[data-convene-palette="dark-graphite"] .participant-row {
+  border-top: 1px solid #ffffff0c;
+  padding-block: 0.7rem;
+}
+html[data-convene-palette="dark-graphite"] .participant-row:hover {
+  background-color: var(--color-hover);
+}

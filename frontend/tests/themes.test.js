@@ -13,7 +13,7 @@ function luminance(hex) {
   });
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
-for (const palette of ["ember", "grove", "orchid"]) {
+for (const palette of ["midnight", "graphite", "ember", "grove", "orchid"]) {
   test(palette + " dark palette keeps text and controls readable", () => {
     const block = (selector) => css.split(selector + " {")[1].split("}")[0];
     const tokens =

@@ -334,7 +334,7 @@ export function ParticipantsPage() {
   };
 
   return (
-    <div className="space-y-8 w-full max-w-[1360px] mx-auto pb-16 pt-1">
+    <div className="participants-page space-y-8 w-full max-w-[1360px] mx-auto pb-16 pt-1">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <PageTitle>Participants</PageTitle>
@@ -380,9 +380,10 @@ export function ParticipantsPage() {
         </p>
       )}
       {/* Overview Banner */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3.5">
+      <div className="participant-summary grid grid-cols-2 sm:grid-cols-5 gap-3.5">
         <button
           type="button"
+          aria-pressed={status === "All Statuses"}
           onClick={() => setStatus("All Statuses")}
           className={cn(
             "text-left rounded-3xl surface-card-token border p-4 shadow-token-card transition-all cursor-pointer hover:border-token-accent/40",
@@ -400,6 +401,7 @@ export function ParticipantsPage() {
         </button>
         <button
           type="button"
+          aria-pressed={status === "Checked In"}
           onClick={() => setStatus("Checked In")}
           className={cn(
             "text-left rounded-3xl surface-card-token border p-4 shadow-token-card transition-all cursor-pointer hover:border-token-success/40",
@@ -417,6 +419,7 @@ export function ParticipantsPage() {
         </button>
         <button
           type="button"
+          aria-pressed={status === "Confirmed"}
           onClick={() => setStatus("Confirmed")}
           className={cn(
             "text-left rounded-3xl surface-card-token border p-4 shadow-token-card transition-all cursor-pointer hover:border-token-accent/40",
@@ -434,6 +437,7 @@ export function ParticipantsPage() {
         </button>
         <button
           type="button"
+          aria-pressed={status === "Unconfirmed"}
           onClick={() => setStatus("Unconfirmed")}
           className={cn(
             "text-left rounded-3xl surface-card-token border p-4 shadow-token-card transition-all cursor-pointer hover:border-token-warning/40",
@@ -451,6 +455,7 @@ export function ParticipantsPage() {
         </button>
         <button
           type="button"
+          aria-pressed={status === "Rejected"}
           onClick={() => setStatus("Rejected")}
           className={cn(
             "text-left rounded-3xl surface-card-token border p-4 shadow-token-card transition-all cursor-pointer hover:border-token-error/40",
@@ -469,7 +474,7 @@ export function ParticipantsPage() {
       </div>
 
       {/* Search & Filters */}
-      <div className="flex flex-col gap-3 rounded-3xl surface-card-token border border-token p-3 sm:flex-row sm:items-center sm:justify-between shadow-token-card">
+      <div className="participant-filters flex flex-col gap-3 rounded-3xl surface-card-token border border-token p-3 sm:flex-row sm:items-center sm:justify-between shadow-token-card">
         <div className="flex flex-1 items-center gap-2 rounded-full field-token px-3.5 py-2">
           <Search size={16} strokeWidth={2} className="text-token-muted" />
           <input
@@ -593,7 +598,7 @@ export function ParticipantsPage() {
                         setSelectedTeam(team);
                         setSelectedMember(member);
                       }}
-                      className="group grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[1fr_1.85fr_120px_1.25fr_115px_80px] items-center gap-3 px-6 py-3 type-xs transition-colors hover-surface-token cursor-pointer"
+                      className="participant-row group grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[1fr_1.85fr_120px_1.25fr_115px_80px] items-center gap-3 px-6 py-3 type-xs transition-colors hover-surface-token cursor-pointer"
                     >
                       <div className="flex items-center min-w-0">
                         <p className="weight-bold text-token-primary [overflow-wrap:anywhere]">

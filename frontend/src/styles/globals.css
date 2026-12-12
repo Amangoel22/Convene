@@ -1124,3 +1124,62 @@ body,
     max-width: calc(100vw - 1rem);
   }
 }
+
+/* Keep the active event and operational forms usable on small screens. */
+.app-content-container :is(input, textarea, select, button):focus-visible {
+  outline: 2px solid var(--color-token-accent, #326de9);
+  outline-offset: 2px;
+}
+.app-content-container :is(input, textarea, select) { min-width: 0; }
+.app-content-container button:disabled { opacity: .55; cursor: default; }
+@media (max-width: 767px) {
+  .app-navbar .app-navbar-breadcrumb { display: none; }
+  .app-navbar .app-navbar-controls { min-width: 0; }
+  .app-content-container :is(h1,h2,h3) { overflow-wrap: anywhere; }
+  .app-content-container h1 { font-size: 1.75rem; line-height: 1.2; }
+  .app-content-container [role="dialog"] { max-width: calc(100vw - 24px); padding: 1rem; }
+  .app-content-container aside.fixed { padding: 1rem; }
+  .app-content-container :is(input:not([type="checkbox"]),textarea,select) { max-width: 100%; }
+  .app-content-container .grid > * { min-width: 0; }
+}
+
+@media (max-width: 767px) {
+  .app-content-container table.task-records { display: block; min-width: 0; }
+  .task-records thead, .task-records td:first-child { display: none; }
+  .task-records tbody { display: block; }
+  .task-records tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    align-items: center;
+    padding: .75rem;
+    border-bottom: 1px solid var(--border, #dee3ec);
+  }
+  .task-records td { padding: .35rem; overflow-wrap: anywhere; }
+  .task-records td:nth-child(2) { grid-column: 1; grid-row: 1; }
+  .task-records td:last-child { grid-column: 2; grid-row: 1; }
+  .task-records td:nth-child(4) { max-width: 7rem; }
+}
+
+/* Keep the document still until the last overlay closes, including on Escape. */
+html {
+  scrollbar-gutter: stable;
+}
+
+html:has(dialog[open], [role="dialog"][aria-modal="true"], [data-drawer-backdrop]) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+@media (width < 64rem) {
+  html:has(.mobile-sidebar-backdrop) {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+}
+
+dialog[open],
+[role="dialog"][aria-modal="true"],
+[data-drawer-backdrop] + aside,
+[data-drawer-backdrop] + aside .overflow-y-auto {
+  overscroll-behavior: contain;
+}

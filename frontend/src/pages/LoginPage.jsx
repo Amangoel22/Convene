@@ -89,28 +89,8 @@ export function LoginPage() {
       localStorage.setItem(STORAGE_KEYS.authToken, data.token);
       if (setUserSession) setUserSession(data.user, data.token);
 
-      // Invite-based registration joins an existing event; otherwise begin setup.
-      if (isRegister && data.joinedEventId) {
-        const eventsRes = await fetch(`${API_BASE}/events`, {
-          headers: { Authorization: `Bearer ${data.token}` },
-        });
-        const eventsData = await eventsRes.json();
-        const joinedEvent = eventsData.events?.find(
-          (event) => event.id === data.joinedEventId,
-        );
-        if (joinedEvent)
-          useAppStore.setState({
-            events: eventsData.events,
-            eventsHydrated: true,
-            activeEvent: joinedEvent,
-            role: joinedEvent.accessLevel === "lead" ? "lead" : "member",
-          });
-        navigate("/dashboard");
-      } else if (isRegister) {
-        navigate("/onboarding");
-      } else {
-        navigate("/dashboard");
-      }
+      // ProtectedRoute loads the user's organizing events once after login.
+      navigate(isRegister && !data.joinedEventId ? "/onboarding" : "/dashboard");
     } catch (err) {
       setError(err.message);
     } finally {

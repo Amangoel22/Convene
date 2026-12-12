@@ -638,3 +638,78 @@ html[data-theme="convene"] .loading-skeleton {
   );
   background-size: 200% 100%;
 }
+
+.theme-picker-menu {
+  max-height: min(70dvh, 33rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.app-navbar .theme-picker-menu {
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+}
+html[data-theme="convene"][data-convene-palette="dark-ember"] {
+  --color-bg-primary: #191512;
+  --color-bg-secondary: #251f1b;
+  --color-sidebar: #201a16;
+  --color-hover: #342b25;
+  --color-primary-accent: #ffb078;
+  --color-text-primary: #fff3e6;
+  --color-text-secondary: #e3cfbd;
+  --color-text-muted: #bca897;
+}
+html[data-theme="convene"][data-convene-palette="dark-grove"] {
+  --color-bg-primary: #101915;
+  --color-bg-secondary: #192620;
+  --color-sidebar: #13201a;
+  --color-hover: #23362d;
+  --color-primary-accent: #81e6bb;
+  --color-text-primary: #edf9ef;
+  --color-text-secondary: #c4dece;
+  --color-text-muted: #a1baac;
+}
+html[data-theme="convene"][data-convene-palette="dark-orchid"] {
+  --color-bg-primary: #1a131b;
+  --color-bg-secondary: #281e2a;
+  --color-sidebar: #221822;
+  --color-hover: #382a39;
+  --color-primary-accent: #efa6dc;
+  --color-text-primary: #fff1fa;
+  --color-text-secondary: #e2cddd;
+  --color-text-muted: #c1a7ba;
+}
+html[data-theme="convene"][data-convene-palette^="dark-"] {
+  color-scheme: dark;
+  accent-color: var(--color-primary-accent);
+  --color-navbar: var(--color-sidebar);
+  --color-hero: var(--color-bg-secondary);
+  --color-selected: color-mix(in srgb, var(--color-primary-accent) 15%, var(--color-bg-secondary));
+  --color-selected-text: var(--color-text-primary);
+  --color-border: color-mix(in srgb, var(--color-text-primary) 16%, transparent);
+  --color-gold: #ffcf72;
+  --color-powder-blue: color-mix(in srgb, var(--color-primary-accent) 75%, white);
+  --color-success: #8ee6a6;
+  --color-error: #ff9990;
+  --color-info: var(--color-primary-accent);
+  --color-loading-base: var(--color-hover);
+  --color-loading-highlight: var(--color-selected);
+  --landing-ink: var(--color-text-primary);
+  --landing-paper: var(--color-bg-primary);
+  --landing-card: var(--color-bg-secondary);
+  --landing-muted: var(--color-text-secondary);
+  --landing-accent: var(--color-primary-accent);
+  --landing-line: var(--color-border);
+  --landing-glow: color-mix(in srgb, var(--color-primary-accent) 12%, transparent);
+  --color-app-glow: color-mix(in srgb, var(--color-primary-accent) 5%, transparent);
+  --color-card-hover-shadow: 0 18px 42px #0005;
+  --color-card-hover-border: color-mix(in srgb, var(--color-primary-accent) 45%, transparent);
+  --page-title-start: var(--color-text-primary);
+  --page-title-end: var(--color-primary-accent);
+}
+html[data-convene-palette^="dark-"] .app-content-container :focus-visible {
+  outline-color: var(--color-primary-accent) !important;
+}
+html[data-convene-palette^="dark-"] progress {
+  accent-color: var(--color-primary-accent);
+}

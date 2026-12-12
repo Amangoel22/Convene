@@ -5,7 +5,7 @@ export const CONVENE_THEME_OPTIONS = [
   {
     id: "warm-copper",
     label: "Warm Copper",
-    description: "The current Convene palette",
+    description: "Ivory, sand, and copper",
     swatch: "#B85C38",
   },
   {
@@ -37,6 +37,27 @@ export const CONVENE_THEME_OPTIONS = [
     label: "Blue Daylight",
     description: "The original light workspace",
     swatch: "#3B6FD4",
+  },
+  {
+    id: "dark-ember",
+    label: "Ember",
+    description: "Espresso and apricot",
+    swatch: "#ffb078",
+    dark: true,
+  },
+  {
+    id: "dark-grove",
+    label: "Grove",
+    description: "Deep pine and spearmint",
+    swatch: "#81e6bb",
+    dark: true,
+  },
+  {
+    id: "dark-orchid",
+    label: "Orchid",
+    description: "Black plum and pink orchid",
+    swatch: "#efa6dc",
+    dark: true,
   },
 ];
 

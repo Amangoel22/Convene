@@ -1,3 +1,7 @@
+import { AssigneeStack } from "@/components/common/AssigneeStack";
+import { notify } from "@/lib/notify";
+import { localDateInput } from "@/lib/utils";
+import { AssigneePicker } from "@/components/common/AssigneePicker";
 // Purpose: TasksPage implements this source module.
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -9,7 +13,6 @@ import {
   Kanban,
   LayoutList,
   Plus,
-  RotateCcw,
   Save,
   Search,
   Users,
@@ -35,11 +38,17 @@ const API_BASE = getApiBase();
 
 // Normalizes a persisted task for display.
 function formatTask(task) {
-  const member = task.assignedOrgMember;
+  const assigned = [
+    task.assignedOrgMember,
+    ...(task.additionalMembers || []),
+  ].filter(Boolean);
+  const member = assigned[0];
   const team = task.orgTeam;
-  const name = member?.user?.name || member?.name || "Unassigned";
+  const name = assigned.map((m) => m.name).join(", ") || "Unassigned";
   return {
     ...task,
+    assigned,
+    assignedOrgMemberIds: assigned.map((m) => m.id),
     status: task.status === "In_Progress" ? "In Progress" : task.status,
     department: team?.name || "Unassigned",
     assignee: {
@@ -52,7 +61,10 @@ function formatTask(task) {
         .toUpperCase(),
       avatar: member?.user?.avatarUrl,
       email: member?.user?.email,
-      phone: member?.user?.phone || member?.phone,
+      phone: assigned
+        .map((m) => m.phone || m.user?.phone)
+        .filter(Boolean)
+        .join(", "),
     },
     activity: [],
     checklist: [],
@@ -67,7 +79,7 @@ function formatTask(task) {
 function dateInputValue(value) {
   if (!value) return "";
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "" : date.toISOString().slice(0, 10);
+  return Number.isNaN(date.getTime()) ? "" : localDateInput(date);
 }
 
 // Renders a labeled select control for filtering records.
@@ -99,11 +111,13 @@ function TaskDrawer({
   task: initialTask,
   onClose,
   onUpdateTask,
+  onMemberAdded,
   teams,
   members,
   isLead,
   readOnly = false,
 }) {
+  const [addingSelf, setAddingSelf] = useState(false);
   const [draftTask, setDraftTask] = useState(null);
   useEffect(
     () => setDraftTask(null),
@@ -132,6 +146,7 @@ function TaskDrawer({
   return (
     <AnimatePresence>
       <motion.div
+        data-drawer-backdrop=""
         className="fixed inset-0 z-40 bg-token-black/20 backdrop-blur-[2px]"
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
@@ -162,7 +177,7 @@ function TaskDrawer({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto py-5 space-y-6 pr-1">
+        <div className="flex-1 overflow-y-auto py-5 space-y-6 -mx-1.5 px-1.5">
           {/* Status & Team Matrix */}
           <div className="grid grid-cols-2 gap-2.5">
             <div className="rounded-2xl surface-token p-3 border border-subtle-token">
@@ -170,7 +185,7 @@ function TaskDrawer({
               <select
                 value={task.status}
                 onChange={(e) => handleStatusChange(e.target.value)}
-                disabled={readOnly || task.status === "Completed"}
+                disabled={readOnly}
                 className="mt-1 w-full bg-transparent type-xs weight-bold text-token-primary outline-none cursor-pointer"
               >
                 {statuses.slice(1).map((s) => (
@@ -205,7 +220,7 @@ function TaskDrawer({
                   setDraftTask({ ...task, priority: event.target.value })
                 }
                 className="mt-1 w-full bg-transparent type-xs weight-bold text-token-primary outline-none"
-                disabled={readOnly}
+                disabled={readOnly || !isLead}
               >
                 {["Critical", "High", "Medium", "Low"].map((value) => (
                   <option key={value} value={value}>
@@ -225,7 +240,7 @@ function TaskDrawer({
                   setDraftTask({ ...task, dueAt: event.target.value || null })
                 }
                 className="mt-1 w-full bg-transparent type-xs weight-bold text-token-primary outline-none"
-                disabled={readOnly}
+                disabled={readOnly || !isLead}
               />
             </label>
           </div>
@@ -239,56 +254,47 @@ function TaskDrawer({
             />
             <div className="min-w-0 flex-1">
               <p className="type-11 weight-semibold text-token-muted">
-                Assigned Member
+                Assigned members
               </p>
               <p className="type-sm weight-bold text-token-primary truncate">
                 {task.assignee.name}
               </p>
             </div>
             <span className="type-xs weight-bold text-token-accent font-mono">
-              {task.assignee.phone || "+91 98765 40012"}
+              {task.assignee.phone}
             </span>
           </div>
 
           {isLead && !readOnly && (
-            <label className="block rounded-2xl surface-token p-3 type-11 weight-semibold text-token-muted">
-              Assigned To
-              <select
-                value={task.assignedOrgMemberId || ""}
-                onChange={(event) => {
-                  const member = members.find(
-                    (item) => item.id === event.target.value,
-                  );
+            <div className="rounded-2xl surface-token p-3">
+              <AssigneePicker
+                busy={addingSelf}
+                setBusy={setAddingSelf}
+                key={task.id}
+                members={members}
+                value={task.assignedOrgMemberIds}
+                onMemberAdded={onMemberAdded}
+                onChange={(ids, added) => {
+                  const selected = ids
+                    .map((id) => [added, ...members].find((m) => m?.id === id))
+                    .filter(Boolean);
                   setDraftTask({
                     ...task,
-                    assignedOrgMemberId: event.target.value || null,
-                    orgTeamId: member?.orgTeamId || null,
-                    department: member?.teamName || "Unassigned",
-                    assignee: member
-                      ? {
-                          ...task.assignee,
-                          name: member.name,
-                          initials: member.initials,
-                          phone: member.phone,
-                        }
-                      : { name: "Unassigned", initials: "U", phone: "" },
+                    assignedOrgMemberIds: ids,
+                    department: selected[0]?.teamName || "Unassigned",
+                    assignee: {
+                      name:
+                        selected.map((m) => m.name).join(", ") || "Unassigned",
+                      phone: selected
+                        .map((m) => m.phone)
+                        .filter(Boolean)
+                        .join(", "),
+                      initials: selected[0]?.name.slice(0, 2) || "U",
+                    },
                   });
                 }}
-                className="mt-1 h-9 w-full rounded-full surface-card-token px-3 pr-9 type-xs text-token-primary outline-none"
-              >
-                <option value="">Unassigned</option>
-                {members.map((member) => (
-                  <option key={member.id} value={member.id}>
-                    {member.name} — {member.teamName}
-                  </option>
-                ))}
-              </select>
-              {task.assignedOrgMemberId && (
-                <span className="mt-2 block type-11 weight-semibold text-token-secondary">
-                  Team: {task.department}
-                </span>
-              )}
-            </label>
+              />
+            </div>
           )}
 
           {/* Task Description */}
@@ -296,9 +302,22 @@ function TaskDrawer({
             <h3 className="type-xs weight-bold uppercase tracking-wider text-token-muted">
               Description
             </h3>
-            <p className="mt-2 type-sm leading-relaxed text-token-secondary surface-token border border-subtle-token rounded-2xl p-3.5 weight-medium">
-              {task.description || <em>No description available</em>}
-            </p>
+            {isLead && !readOnly ? (
+              <textarea
+                aria-label="Task description"
+                rows={4}
+                value={task.description || ""}
+                onChange={(event) =>
+                  setDraftTask({ ...task, description: event.target.value })
+                }
+                placeholder="Add instructions for the team"
+                className="mt-2 w-full resize-y rounded-xl field-token border border-token p-3 type-sm text-token-primary"
+              />
+            ) : (
+              <p className="mt-2 whitespace-pre-wrap type-sm text-token-secondary">
+                {task.description || "No description"}
+              </p>
+            )}
           </div>
 
           <div className="border-t border-subtle-token pt-4 type-xs text-token-muted">
@@ -319,27 +338,13 @@ function TaskDrawer({
             <GlassButton
               variant="primary"
               className="flex-1 h-9 type-xs justify-center rounded-full"
-              icon={
-                task.status === "Completed" ? (
-                  <RotateCcw size={15} />
-                ) : (
-                  <Save size={15} />
-                )
-              }
+              icon={<Save size={15} />}
+              disabled={addingSelf}
               onClick={async () => {
-                if (task.status === "Completed") {
-                  setDraftTask({
-                    ...task,
-                    status: "Todo",
-                    completedToday: false,
-                  });
-                  return;
-                }
-                await onUpdateTask(task);
-                onClose();
+                if (await onUpdateTask(task)) onClose();
               }}
             >
-              {task.status === "Completed" ? "Reopen Task" : "Save Changes"}
+              Save Changes
             </GlassButton>
           </div>
         )}
@@ -349,17 +354,26 @@ function TaskDrawer({
 }
 
 // Renders the task creation form.
-function NewTaskModal({ open, onClose, onCreateTask, teams, members }) {
+function NewTaskModal({
+  open,
+  onClose,
+  onCreateTask,
+  teams,
+  members,
+  onMemberAdded,
+}) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [department, setDepartment] = useState(teams[0]?.id || "");
-  const [assignedOrgMemberId, setAssignedOrgMemberId] = useState("");
+  const [addingSelf, setAddingSelf] = useState(false);
+  const [assignedIds, setAssignedIds] = useState([]);
   const [priority, setPriority] = useState("Medium");
   const [dueAt, setDueAt] = useState("");
   const [validationError, setValidationError] = useState("");
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    if (addingSelf) return;
     if (!title.trim()) {
       setValidationError("Task title is required.");
       return;
@@ -367,19 +381,23 @@ function NewTaskModal({ open, onClose, onCreateTask, teams, members }) {
     setValidationError("");
 
     const selectedMember = members.find(
-      (member) => member.id === assignedOrgMemberId,
+      (member) => member.id === assignedIds[0],
     );
-    onCreateTask({
+    const saved = await onCreateTask({
       title: title.trim(),
       description: description.trim(),
       orgTeamId: selectedMember?.orgTeamId || null,
-      assignedOrgMemberId: assignedOrgMemberId || null,
+      assignedOrgMemberIds: assignedIds,
       priority,
       dueAt: dueAt || null,
     });
+    if (!saved) {
+      setValidationError("Could not save this task. Please retry.");
+      return;
+    }
     setTitle("");
     setDescription("");
-    setAssignedOrgMemberId("");
+    setAssignedIds([]);
     setPriority("Medium");
     setDueAt("");
     onClose();
@@ -472,23 +490,16 @@ function NewTaskModal({ open, onClose, onCreateTask, teams, members }) {
           </div>
         </div>
 
-        <div>
-          <label className="type-xs weight-semibold text-token-muted">
-            Assign To
-          </label>
-          <select
-            value={assignedOrgMemberId}
-            onChange={(e) => setAssignedOrgMemberId(e.target.value)}
-            className="mt-1 h-9 w-full rounded-full field-token border border-token px-3 type-xs weight-semibold text-token-primary outline-none cursor-pointer"
-          >
-            <option value="">Unassigned</option>
-            {members.map((member) => (
-              <option key={member.id} value={member.id}>
-                {member.name} — {member.teamName}
-              </option>
-            ))}
-          </select>
-        </div>
+        {open && (
+          <AssigneePicker
+            busy={addingSelf}
+            setBusy={setAddingSelf}
+            members={members}
+            value={assignedIds}
+            onMemberAdded={onMemberAdded}
+            onChange={setAssignedIds}
+          />
+        )}
 
         <div className="mt-6 flex justify-end gap-3 pt-2">
           <GlassButton
@@ -500,6 +511,7 @@ function NewTaskModal({ open, onClose, onCreateTask, teams, members }) {
           </GlassButton>
           <GlassButton
             type="submit"
+            disabled={addingSelf}
             variant="primary"
             icon={<Plus size={15} />}
             className="h-9 type-xs rounded-full"
@@ -518,15 +530,64 @@ export function TasksPage() {
   const [teamsList, setTeamsList] = useState([]);
   const [membersList, setMembersList] = useState([]);
   const [search, setSearch] = useState("");
-  const [department, setDepartment] = useState("All Teams");
-  const [status, setStatus] = useState("All Statuses");
-  const [assignee, setAssignee] = useState("All Assignees");
+  const today = localDateInput();
   const [view, setView] = useState("list");
   const [selectedTask, setSelectedTask] = useState(null);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const mine = searchParams.get("mine");
+  const status =
+    searchParams.get("status") ||
+    (mine === "pending"
+      ? "Pending"
+      : mine === "completed"
+        ? "Completed"
+        : "All Statuses");
+  const assignee =
+    searchParams.get("assignee") || (mine ? "Assigned to me" : "All Assignees");
+  const quick =
+    searchParams.get("quick") ||
+    (assignee === "Assigned to me"
+      ? "My tasks"
+      : assignee === "Unassigned"
+        ? "Unassigned"
+        : "All");
+  const updateFilters = (changes) => {
+    const next = new URLSearchParams(searchParams);
+    next.delete("mine");
+    for (const [key, value] of Object.entries({
+      status,
+      assignee,
+      ...changes,
+    })) {
+      if (
+        !value ||
+        ["All Statuses", "All Assignees", "All Teams", "All"].includes(value)
+      )
+        next.delete(key);
+      else next.set(key, value);
+    }
+    setSearchParams(next);
+  };
+  const setStatus = (value) =>
+    updateFilters({
+      status: typeof value === "function" ? value(status) : value,
+    });
+  const setAssignee = (value) =>
+    updateFilters({ assignee: value, quick: null });
+  const setQuick = (value) =>
+    updateFilters({
+      quick: ["Overdue", "Due today"].includes(value) ? value : null,
+      assignee:
+        value === "My tasks"
+          ? "Assigned to me"
+          : value === "Unassigned"
+            ? "Unassigned"
+            : "All Assignees",
+      status: value === "All" ? "All Statuses" : status,
+    });
 
   const role = useAppStore((state) => state.role);
   const currentUser = useAppStore((state) => state.currentUser);
@@ -576,26 +637,45 @@ export function TasksPage() {
       .finally(() => setLoading(false));
   }, [activeEvent?.id, eventsHydrated]);
 
+  const addOrganizer = (profile) => {
+    setMembersList((list) => [
+      ...list.filter((m) => m.id !== profile.id),
+      profile,
+    ]);
+    setTeamsList((list) =>
+      list.some((team) => team.id === profile.orgTeamId)
+        ? list
+        : [...list, profile.orgTeam],
+    );
+  };
+
   const teamOptions = useMemo(
     () => ["All Teams", ...teamsList.map((team) => team.name)],
     [teamsList],
   );
 
-  useEffect(() => {
-    const teamSlug = searchParams.get("team");
-    if (!teamSlug) return;
-    const team = teamsList.find(
+  const teamSlug = searchParams.get("team");
+  const department =
+    searchParams.get("department") ||
+    teamsList.find(
       (item) =>
         item.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") === teamSlug,
-    );
-    if (team) setDepartment(team.name);
-  }, [searchParams, teamsList]);
+    )?.name ||
+    "All Teams";
+  const setDepartment = (value) =>
+    updateFilters({ team: null, department: value });
 
   const assigneeOptions = useMemo(() => {
     return [
       "All Assignees",
+      "Assigned to me",
+      "Unassigned",
       ...Array.from(
-        new Set(tasksList.map((t) => t.assignee?.name).filter(Boolean)),
+        new Set(
+          tasksList
+            .flatMap((t) => t.assigned.map((m) => m.name))
+            .filter(Boolean),
+        ),
       ),
     ];
   }, [tasksList]);
@@ -605,10 +685,22 @@ export function TasksPage() {
     const query = search.trim().toLowerCase();
     return tasksList.filter((task) => {
       // Members only see tasks assigned to their linked organization member record.
-      if (!isLead && task.assignedOrgMember?.userId !== currentUser?.id) {
+      if (
+        (!isLead || assignee === "Assigned to me") &&
+        (!currentUser?.id ||
+          !task.assigned.some((m) => m.userId === currentUser.id))
+      )
         return false;
-      }
-
+      if (assignee === "Unassigned" && task.assigned.length) return false;
+      if (
+        quick === "Overdue" &&
+        (!task.dueAt ||
+          task.status === "Completed" ||
+          dateInputValue(task.dueAt) >= today)
+      )
+        return false;
+      if (quick === "Due today" && dateInputValue(task.dueAt) !== today)
+        return false;
       const matchesSearch =
         !query ||
         task.title.toLowerCase().includes(query) ||
@@ -617,11 +709,23 @@ export function TasksPage() {
 
       return (
         matchesSearch &&
-        (department === "All Teams" || task.department === department) &&
-        (assignee === "All Assignees" || task.assignee.name === assignee)
+        (department === "All Teams" ||
+          task.department === department ||
+          task.assigned.some((m) => m.orgTeam?.name === department)) &&
+        (["All Assignees", "Assigned to me", "Unassigned"].includes(assignee) ||
+          task.assigned.some((m) => m.name === assignee))
       );
     });
-  }, [assignee, currentUser?.id, department, isLead, search, tasksList]);
+  }, [
+    quick,
+    today,
+    assignee,
+    currentUser?.id,
+    department,
+    isLead,
+    search,
+    tasksList,
+  ]);
 
   const taskCounts = useMemo(() => {
     return {
@@ -636,7 +740,11 @@ export function TasksPage() {
 
   const filteredTasks = useMemo(() => {
     return baseVisibleTasks
-      .filter((task) => status === "All Statuses" || task.status === status)
+      .filter((task) =>
+        status === "Pending"
+          ? task.status !== "Completed"
+          : status === "All Statuses" || task.status === status,
+      )
       .sort((a, b) => {
         // Completed tasks grouped at the bottom
         if (a.status === "Completed" && b.status !== "Completed") return 1;
@@ -666,47 +774,42 @@ export function TasksPage() {
       "Content-Type": "application/json",
       Authorization: `Bearer ${token}`,
     };
-    let serverTask = null;
-    if (updatedTask.status !== existingTask?.status) {
-      const res = await fetch(`${API_BASE}/tasks/${updatedTask.id}/status`, {
-        method: "PATCH",
-        headers,
-        body: JSON.stringify({ status: updatedTask.status }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setError(data.error || "Failed to update task status.");
-        return;
+    const patch = {};
+    if (updatedTask.status !== existingTask.status)
+      patch.status = updatedTask.status;
+    if (isLead) {
+      for (const field of [
+        "description",
+        "priority",
+        "dueAt",
+        "assignedOrgMemberIds",
+      ]) {
+        if (updatedTask[field] !== existingTask[field])
+          patch[field] = updatedTask[field];
       }
-      serverTask = (await res.json()).task;
     }
-    if (
-      updatedTask.assignedOrgMemberId !== existingTask?.assignedOrgMemberId ||
-      updatedTask.orgTeamId !== existingTask?.orgTeamId ||
-      updatedTask.priority !== existingTask?.priority ||
-      dateInputValue(updatedTask.dueAt) !== dateInputValue(existingTask?.dueAt)
-    ) {
-      const res = await fetch(`${API_BASE}/tasks/${updatedTask.id}`, {
-        method: "PATCH",
-        headers,
-        body: JSON.stringify({
-          assignedOrgMemberId: updatedTask.assignedOrgMemberId || null,
-          priority: updatedTask.priority,
-          dueAt: updatedTask.dueAt || null,
-        }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setError(data.error || "Failed to update task assignment.");
-        return;
-      }
-      serverTask = (await res.json()).task;
+    if (!Object.keys(patch).length) return true;
+    try {
+      const res = await fetch(
+        `${API_BASE}/tasks/${updatedTask.id}${isLead ? "" : "/status"}`,
+        {
+          method: "PATCH",
+          headers,
+          body: JSON.stringify(patch),
+        },
+      );
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.error || "Could not save task.");
+      const next = formatTask(result.task);
+      setTasksList((list) =>
+        list.map((item) => (item.id === next.id ? next : item)),
+      );
+      notify("Task updated");
+      return true;
+    } catch (error) {
+      notify(error.message, true);
+      return false;
     }
-    const nextTask = serverTask ? formatTask(serverTask) : updatedTask;
-    setTasksList((prev) =>
-      prev.map((t) => (t.id === updatedTask.id ? nextTask : t)),
-    );
-    setSelectedTask(nextTask);
   };
 
   const handleCreateTask = async (newTask) => {
@@ -726,7 +829,9 @@ export function TasksPage() {
       return;
     }
     setTasksList((prev) => [formatTask(data.task), ...prev]);
+    notify("Task created");
     setNewTaskOpen(false);
+    return true;
   };
 
   // Purpose: download the current event task register for reporting and handoff.
@@ -883,6 +988,33 @@ export function TasksPage() {
         </button>
       </div>
 
+      <div className="flex flex-wrap gap-2">
+        {(isLead
+          ? ["All", "My tasks", "Unassigned", "Overdue", "Due today"]
+          : ["All", "My tasks", "Overdue", "Due today"]
+        ).map((filter) => (
+          <button
+            type="button"
+            key={filter}
+            aria-pressed={
+              filter === quick &&
+              (filter !== "All" ||
+                (assignee === "All Assignees" && status === "All Statuses"))
+            }
+            onClick={() => setQuick(filter)}
+            className={cn(
+              "rounded-full px-3 py-2 type-xs weight-semibold",
+              quick === filter &&
+                (filter !== "All" ||
+                  (assignee === "All Assignees" && status === "All Statuses"))
+                ? "accent-surface-token text-token-accent"
+                : "field-token text-token-secondary",
+            )}
+          >
+            {filter}
+          </button>
+        ))}
+      </div>
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
@@ -911,7 +1043,7 @@ export function TasksPage() {
             label="Status"
             value={status}
             onChange={setStatus}
-            options={statuses}
+            options={["All Statuses", "Pending", ...statuses.slice(1)]}
           />
           <SelectFilter
             label="Assigned To"
@@ -967,11 +1099,11 @@ export function TasksPage() {
           </div>
         ) : view === "list" ? (
           /* List View */
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[800px] table-fixed border-separate border-spacing-0 text-left">
+          <div className="overflow-auto max-h-[65vh]">
+            <table className="task-records w-full min-w-[800px] table-fixed border-separate border-spacing-0 text-left">
               <thead className="sticky top-0 z-10 surface-token text-token-secondary weight-bold type-xs uppercase border-b border-subtle-token">
                 <tr>
-                  <th className="w-[8%] px-4 py-3 type-11 tracking-wider text-center">
+                  <th className="w-[6%] px-4 py-3 type-11 tracking-wider text-center">
                     S.No.
                   </th>
                   <th className="w-[20%] px-4 py-3 type-11 tracking-wider">
@@ -1009,11 +1141,18 @@ export function TasksPage() {
                       <p className="type-xs weight-bold text-token-primary transition-colors">
                         {task.title}
                       </p>
+                      {task.dueAt &&
+                        task.status !== "Completed" &&
+                        dateInputValue(task.dueAt) < today && (
+                          <span className="type-11 text-token-error weight-bold">
+                            Overdue · {dateInputValue(task.dueAt)}
+                          </span>
+                        )}
                     </td>
 
                     <td className="px-4 py-3">
                       <span className="type-xs weight-semibold text-token-primary">
-                        {task.assignee.name}
+                        <AssigneeStack people={task.assigned} />
                       </span>
                     </td>
 
@@ -1024,7 +1163,26 @@ export function TasksPage() {
                     </td>
 
                     <td className="px-4 py-3">
-                      <StatusBadge status={task.status} />
+                      {eventIsComplete ? (
+                        <StatusBadge status={task.status} />
+                      ) : (
+                        <select
+                          aria-label={`Status for ${task.title}`}
+                          value={task.status}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) =>
+                            handleUpdateTask({
+                              ...task,
+                              status: e.target.value,
+                            })
+                          }
+                          className="field-token rounded-full px-2 py-1.5 type-xs w-full"
+                        >
+                          {statuses.slice(1).map((option) => (
+                            <option key={option}>{option}</option>
+                          ))}
+                        </select>
+                      )}
                     </td>
 
                     <td className="px-4 py-3">
@@ -1053,7 +1211,7 @@ export function TasksPage() {
           </div>
         ) : (
           /* Kanban Board View */
-          <div className="p-4 grid gap-4 md:grid-cols-2 lg:grid-cols-4 overflow-x-auto">
+          <div className="p-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3 overflow-x-auto">
             {["Todo", "In Progress", "Completed"].map((columnStatus) => {
               const columnTasks = filteredTasks.filter(
                 (t) => t.status === columnStatus,
@@ -1061,7 +1219,7 @@ export function TasksPage() {
               return (
                 <div
                   key={columnStatus}
-                  className="rounded-2xl surface-token border border-subtle-token p-3.5 flex flex-col min-h-[480px]"
+                  className="rounded-2xl surface-token border border-subtle-token p-3.5 flex flex-col md:min-h-[480px]"
                 >
                   {/* Column Header */}
                   <div className="mb-3 flex items-center justify-between border-b border-subtle-token pb-2.5 px-1">
@@ -1089,7 +1247,7 @@ export function TasksPage() {
                         </p>
                         <div className="mt-3 flex items-center justify-between border-t border-subtle-token pt-2 type-11">
                           <span className="weight-semibold text-token-secondary truncate max-w-[120px]">
-                            {task.assignee.name}
+                            <AssigneeStack people={task.assigned} />
                           </span>
                           <button
                             className={cn(
@@ -1120,6 +1278,7 @@ export function TasksPage() {
         onUpdateTask={handleUpdateTask}
         teams={teamsList}
         members={membersList}
+        onMemberAdded={addOrganizer}
         isLead={isLead}
         readOnly={eventIsComplete}
       />
@@ -1134,6 +1293,7 @@ export function TasksPage() {
         onCreateTask={handleCreateTask}
         teams={teamsList}
         members={membersList}
+        onMemberAdded={addOrganizer}
       />
     </div>
   );

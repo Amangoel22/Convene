@@ -1,6 +1,6 @@
 // Purpose: ParticipantDrawer implements this source module.
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, ChevronDown, Plus, QrCode, X, Award } from "lucide-react";
+import { Check, ChevronDown, Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { GlassButton } from "@/components/glass/GlassButton";
 import { UserAvatar } from "@/components/ui/UserAvatar";
@@ -26,6 +26,7 @@ export function ParticipantDrawer({
   member,
   onClose,
   isLead,
+  error,
   onUpdateTeamStatus,
   onUpdateMemberStatus,
   onSaveNotes,
@@ -58,13 +59,13 @@ export function ParticipantDrawer({
 
   // Saves the note and returns the drawer to its read-only state.
   const handleSaveNoteSubmit = async () => {
-    await onSaveNotes(
+    const saved = await onSaveNotes(
       isIndividual ? "member" : "team",
       selectedTeam.id,
       member?.id,
       noteText,
     );
-    setIsEditingNote(false);
+    if (saved) setIsEditingNote(false);
   };
 
   if (!team) return null;
@@ -72,6 +73,7 @@ export function ParticipantDrawer({
   return (
     <AnimatePresence>
       <motion.div
+        data-drawer-backdrop=""
         className="fixed inset-0 z-40 bg-token-black/20 backdrop-blur-[2px]"
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
@@ -112,6 +114,11 @@ export function ParticipantDrawer({
           </button>
         </div>
 
+        {error && (
+          <p role="alert" className="text-token-error">
+            {error}
+          </p>
+        )}
         {isLead && (
           <div className="mt-5 flex items-center justify-between rounded-2xl accent-surface-token border border-token-accent/20 p-3.5">
             <span className="type-xs weight-bold text-token-accent">
@@ -214,23 +221,6 @@ export function ParticipantDrawer({
             >
               Mark Check-In
             </GlassButton>
-            {isIndividual ? (
-              <GlassButton
-                variant="secondary"
-                icon={<QrCode size={16} strokeWidth={2} />}
-                className="justify-start rounded-full type-xs"
-              >
-                Generate QR
-              </GlassButton>
-            ) : (
-              <GlassButton
-                variant="secondary"
-                icon={<Award size={16} strokeWidth={2} />}
-                className="justify-start rounded-full type-xs"
-              >
-                Issue Certificate
-              </GlassButton>
-            )}
             <GlassButton
               variant="secondary"
               icon={<Plus size={16} strokeWidth={2} />}

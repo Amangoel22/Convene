@@ -1,3 +1,7 @@
+import { useSearchParams } from "react-router-dom";
+import { notify } from "@/lib/notify";
+import { AssigneeStack } from "@/components/common/AssigneeStack";
+import { AssigneePicker } from "@/components/common/AssigneePicker";
 // Displays persisted shift duties and lets organizing leads assign them.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Clock, MapPin, Plus, Search, UserCheck, Pencil } from "lucide-react";
@@ -7,7 +11,13 @@ import { EmptyState } from "@/components/common/EmptyState";
 import { LoadingSkeleton } from "@/components/common/LoadingSkeleton";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { useAppStore } from "@/store/useAppStore";
-import { cn, formatDisplayTime, isEventComplete } from "@/lib/utils";
+import {
+  cn,
+  formatDisplayTime,
+  isEventComplete,
+  indiaClock,
+  localDateInput,
+} from "@/lib/utils";
 import { PageTitle } from "@/components/ui/PageTitle";
 
 import { getApiBase } from "@/lib/api";
@@ -35,7 +45,7 @@ function timeLabel(value) {
 // Extracts the event date used for new duty times.
 function datePart(value) {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "" : date.toISOString().slice(0, 10);
+  return Number.isNaN(date.getTime()) ? "" : localDateInput(date);
 }
 
 // Converts the API duty shape into the card display shape.
@@ -43,7 +53,7 @@ function formatDuty(raw) {
   const assignees = (raw.assignments || []).map((assignment) => {
     const member = assignment.orgMember;
     const user = member?.user || assignment.user;
-    const name = user?.name || member?.name || "Unassigned";
+    const name = member?.name || user?.name || "Unassigned";
     return {
       id: member?.id || assignment.userId,
       userId: member?.userId || assignment.userId || null,
@@ -51,7 +61,7 @@ function formatDuty(raw) {
       role: member?.role || "member",
       team: member?.orgTeam?.name || "Organizing Team",
       initials: initials(name),
-      phone: user?.phone || member?.phone || "",
+      phone: member?.phone || user?.phone || "",
     };
   });
   const first = assignees[0];
@@ -65,7 +75,9 @@ function formatDuty(raw) {
     location: raw.venue?.name || "Venue not set",
     time: `${timeLabel(raw.startAt)} – ${timeLabel(raw.endAt)}`,
     date: raw.startAt
-      ? new Date(raw.startAt).toLocaleDateString()
+      ? new Date(raw.startAt).toLocaleDateString("en-IN", {
+          timeZone: "Asia/Kolkata",
+        })
       : "Date not set",
   };
 }
@@ -78,6 +90,8 @@ export function DutiesPage() {
   const role = useAppStore((state) => state.role);
   const isLead = role === "lead";
   const eventIsComplete = isEventComplete(activeEvent, new Date());
+  const [params, setParams] = useSearchParams();
+  const mine = params.get("mine");
   const [duties, setDuties] = useState([]);
   const [members, setMembers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -91,8 +105,8 @@ export function DutiesPage() {
   const [newStartTime, setNewStartTime] = useState("09:00");
   const [newEndTime, setNewEndTime] = useState("10:00");
   const [newVenueId, setNewVenueId] = useState("");
+  const [addingSelf, setAddingSelf] = useState(false);
   const [selectedAssignees, setSelectedAssignees] = useState([]);
-  const [memberSearch, setMemberSearch] = useState("");
   const [newNotes, setNewNotes] = useState("");
   const [editingDuty, setEditingDuty] = useState(false);
 
@@ -125,8 +139,9 @@ export function DutiesPage() {
           (team.members || []).map((member) => ({
             ...member,
             team: team.name,
-            displayName: member.user?.name || member.name,
-            initials: initials(member.user?.name || member.name),
+            teamName: team.name,
+            displayName: member.name || member.user?.name,
+            initials: initials(member.name || member.user?.name),
           })),
         ),
       );
@@ -150,16 +165,6 @@ export function DutiesPage() {
     ],
     [members],
   );
-  const matchingMembers = useMemo(() => {
-    const query = memberSearch.trim().toLowerCase();
-    return members.filter(
-      (member) =>
-        !query ||
-        `${member.displayName} ${member.role} ${member.team}`
-          .toLowerCase()
-          .includes(query),
-    );
-  }, [members, memberSearch]);
   const filteredDuties = useMemo(
     () =>
       duties.filter((duty) => {
@@ -167,7 +172,9 @@ export function DutiesPage() {
         const assignedToCurrentUser = duty.assignees.some(
           (member) => member.userId === currentUser?.id,
         );
-        if (!isLead && !assignedToCurrentUser) return false;
+        if (mine === "upcoming" && !(new Date(duty.startAt) > new Date()))
+          return false;
+        if ((!isLead || mine) && !assignedToCurrentUser) return false;
         const query = search.trim().toLowerCase();
         const matchesSearch =
           !query ||
@@ -176,10 +183,11 @@ export function DutiesPage() {
             .includes(query);
         return (
           matchesSearch &&
-          (teamFilter === "All Teams" || duty.teamName === teamFilter)
+          (teamFilter === "All Teams" ||
+            duty.assignees.some((person) => person.team === teamFilter))
         );
       }),
-    [duties, currentUser?.id, isLead, search, teamFilter],
+    [mine, duties, currentUser?.id, isLead, search, teamFilter],
   );
 
   const resetForm = () => {
@@ -188,16 +196,15 @@ export function DutiesPage() {
     setNewEndTime("10:00");
     setNewVenueId("");
     setSelectedAssignees([]);
-    setMemberSearch("");
     setNewNotes("");
   };
   const handleCreateDuty = async (event) => {
     event.preventDefault();
+    if (addingSelf) return;
     if (!activeEvent?.id || !newTitle.trim()) return;
-    const eventDate =
-      datePart(activeEvent.startDate) || new Date().toISOString().slice(0, 10);
-    const startAt = new Date(`${eventDate}T${newStartTime}:00`);
-    const endAt = new Date(`${eventDate}T${newEndTime}:00`);
+    const eventDate = datePart(activeEvent.startDate) || localDateInput();
+    const startAt = new Date(`${eventDate}T${newStartTime}:00+05:30`);
+    const endAt = new Date(`${eventDate}T${newEndTime}:00+05:30`);
     if (endAt <= startAt) {
       setError("Duty end time must be after its start time.");
       return;
@@ -225,6 +232,7 @@ export function DutiesPage() {
       );
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Failed to create duty.");
+      notify("Duty assigned");
       setDuties((previous) => [formatDuty(data.duty), ...previous]);
       setCreateModalOpen(false);
       resetForm();
@@ -234,35 +242,34 @@ export function DutiesPage() {
       setSaving(false);
     }
   };
-  const toggleAssignee = (memberId) =>
-    setSelectedAssignees((previous) =>
-      previous.includes(memberId)
-        ? previous.filter((id) => id !== memberId)
-        : [...previous, memberId],
-    );
+  const addOrganizer = (profile) => {
+    setMembers((list) => [
+      ...list.filter((m) => m.id !== profile.id),
+      { ...profile, team: profile.teamName },
+    ]);
+  };
 
   // Loads the selected duty into the edit form without blank defaults.
   const beginEditDuty = () => {
     const duty = viewingDuty;
     setNewTitle(duty.title);
-    setNewStartTime(new Date(duty.startAt).toTimeString().slice(0, 5));
-    setNewEndTime(new Date(duty.endAt).toTimeString().slice(0, 5));
+    setNewStartTime(indiaClock(new Date(duty.startAt)));
+    setNewEndTime(indiaClock(new Date(duty.endAt)));
     setNewVenueId(duty.venueId || "");
     setSelectedAssignees(
       duty.assignees.map((member) => member.id).filter(Boolean),
     );
     setNewNotes(duty.notes || "");
-    setMemberSearch("");
     setEditingDuty(true);
   };
 
   // Saves edited duty details and refreshes the visible list.
   const handleUpdateDuty = async (event) => {
     event.preventDefault();
-    const date =
-      datePart(viewingDuty.startAt) || new Date().toISOString().slice(0, 10);
-    const startAt = new Date(`${date}T${newStartTime}:00`);
-    const endAt = new Date(`${date}T${newEndTime}:00`);
+    if (addingSelf) return;
+    const date = datePart(viewingDuty.startAt) || localDateInput();
+    const startAt = new Date(`${date}T${newStartTime}:00+05:30`);
+    const endAt = new Date(`${date}T${newEndTime}:00+05:30`);
     if (endAt <= startAt)
       return setError("Duty end time must be after its start time.");
     setSaving(true);
@@ -287,6 +294,7 @@ export function DutiesPage() {
       );
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Failed to update duty.");
+      notify("Duty updated");
       const formatted = formatDuty(data.duty);
       setDuties((previous) =>
         previous.map((duty) => (duty.id === formatted.id ? formatted : duty)),
@@ -315,13 +323,25 @@ export function DutiesPage() {
           <GlassButton
             variant="primary"
             icon={<Plus size={16} />}
-            onClick={() => setCreateModalOpen(true)}
+            onClick={() => {
+              resetForm();
+              setCreateModalOpen(true);
+            }}
             className="rounded-full"
           >
             Assign New Duty
           </GlassButton>
         )}
       </div>
+      {mine && (
+        <button
+          className="accent-surface-token rounded-full px-3 py-2 type-xs weight-semibold text-token-accent"
+          onClick={() => setParams({})}
+        >
+          {mine === "upcoming" ? "My upcoming shifts" : "My duties"} · Clear
+          filter ×
+        </button>
+      )}
       {error && !editingDuty && (
         <div className="rounded-2xl border border-token-error/20 bg-token-error/10 px-4 py-3 type-xs weight-semibold text-token-error">
           {error}
@@ -364,7 +384,14 @@ export function DutiesPage() {
               : "Assigned duties will appear here after an organizer assigns them to your team member record."
           }
           actionLabel={isLead ? "Assign New Duty" : undefined}
-          onAction={isLead ? () => setCreateModalOpen(true) : undefined}
+          onAction={
+            isLead
+              ? () => {
+                  resetForm();
+                  setCreateModalOpen(true);
+                }
+              : undefined
+          }
         />
       ) : (
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -401,12 +428,7 @@ export function DutiesPage() {
                   {duty.assignees.length} team member
                   {duty.assignees.length === 1 ? "" : "s"}
                 </span>
-                <span className="type-xs weight-bold">
-                  {duty.assignees[0]?.name || "Unassigned"}
-                  {duty.assignees.length > 1
-                    ? ` +${duty.assignees.length - 1}`
-                    : ""}
-                </span>
+                <AssigneeStack people={duty.assignees} />
               </div>
             </button>
           ))}
@@ -463,32 +485,14 @@ export function DutiesPage() {
                   </option>
                 ))}
               </select>
-              <div className="max-h-44 overflow-y-auto rounded-2xl border surface-card-token p-1.5 space-y-1">
-                {members.map((member) => {
-                  const selected = selectedAssignees.includes(member.id);
-                  return (
-                    <button
-                      type="button"
-                      key={member.id}
-                      onClick={() => toggleAssignee(member.id)}
-                      className={cn(
-                        "flex w-full items-center justify-between rounded-xl px-3 py-2 text-left type-xs weight-semibold",
-                        selected
-                          ? "accent-surface-token text-token-accent"
-                          : "hover:field-token",
-                      )}
-                    >
-                      <span>
-                        {member.displayName}{" "}
-                        <span className="type-10 text-token-muted">
-                          · {member.team}
-                        </span>
-                      </span>
-                      <input type="checkbox" readOnly checked={selected} />
-                    </button>
-                  );
-                })}
-              </div>
+              <AssigneePicker
+                busy={addingSelf}
+                setBusy={setAddingSelf}
+                members={members}
+                value={selectedAssignees}
+                onChange={setSelectedAssignees}
+                onMemberAdded={addOrganizer}
+              />
               <textarea
                 rows={3}
                 value={newNotes}
@@ -507,7 +511,7 @@ export function DutiesPage() {
                 <GlassButton
                   type="submit"
                   variant="primary"
-                  disabled={saving}
+                  disabled={saving || addingSelf}
                   className="h-9 type-xs rounded-full"
                 >
                   {saving ? "Saving..." : "Save changes"}
@@ -637,65 +641,14 @@ export function DutiesPage() {
               ))}
             </select>
           </div>
-          <div>
-            <div className="flex items-center justify-between">
-              <label className="type-xs weight-bold">
-                Assign to team members
-              </label>
-              <span className="type-11 weight-bold text-token-accent">
-                {selectedAssignees.length} selected
-              </span>
-            </div>
-            <div className="mt-1 flex items-center gap-2 h-10 rounded-2xl field-token px-3.5">
-              <Search size={14} className="text-token-muted" />
-              <input
-                value={memberSearch}
-                onChange={(event) => setMemberSearch(event.target.value)}
-                placeholder="Filter members or teams"
-                className="w-full bg-transparent type-xs outline-none"
-              />
-            </div>
-            <div className="mt-1 max-h-44 overflow-y-auto rounded-2xl border surface-card-token p-1.5 space-y-1">
-              {matchingMembers.length === 0 ? (
-                <p className="p-3 text-center type-xs text-token-muted">
-                  No team members found.
-                </p>
-              ) : (
-                matchingMembers.map((member) => {
-                  const selected = selectedAssignees.includes(member.id);
-                  return (
-                    <button
-                      type="button"
-                      key={member.id}
-                      onClick={() => toggleAssignee(member.id)}
-                      className={cn(
-                        "flex w-full items-center justify-between rounded-xl px-3 py-2 text-left type-xs weight-semibold",
-                        selected
-                          ? "accent-surface-token text-token-accent"
-                          : "hover:field-token",
-                      )}
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <UserAvatar
-                          initials={member.initials}
-                          className="h-6 w-6 type-10 field-token text-token-accent"
-                        />
-                        <span>
-                          <span className="block weight-bold">
-                            {member.displayName}
-                          </span>
-                          <span className="block type-10 text-token-muted">
-                            {member.role} · {member.team}
-                          </span>
-                        </span>
-                      </span>
-                      <input type="checkbox" readOnly checked={selected} />
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </div>
+          <AssigneePicker
+            busy={addingSelf}
+            setBusy={setAddingSelf}
+            members={members}
+            value={selectedAssignees}
+            onChange={setSelectedAssignees}
+            onMemberAdded={addOrganizer}
+          />
           <div>
             <label className="type-xs weight-bold">
               Duty Notes / Instructions
@@ -720,7 +673,7 @@ export function DutiesPage() {
               type="submit"
               variant="primary"
               icon={<Plus size={15} />}
-              disabled={saving}
+              disabled={saving || addingSelf}
               className="h-9 type-xs rounded-full"
             >
               {saving ? "Saving..." : "Assign Duty"}

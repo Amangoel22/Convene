@@ -11,7 +11,13 @@ const API_BASE = getApiBase();
 const MAX_IMPORT_SIZE = 5 * 1024 * 1024;
 
 // Renders the form for adding a participant or team.
-export function CreateParticipantModal({ open, onClose, onSubmit, teams }) {
+export function CreateParticipantModal({
+  open,
+  onClose,
+  onSubmit,
+  teams,
+  error,
+}) {
   const [mode, setMode] = useState("newTeam"); // "newTeam" | "existingTeam" | "individual"
   const [teamName, setTeamName] = useState("");
   const [college, setCollege] = useState("");
@@ -53,7 +59,7 @@ export function CreateParticipantModal({ open, onClose, onSubmit, teams }) {
       leaderName: teamMembers[0]?.name || "",
       leaderEmail: teamMembers[0]?.email || "",
       leaderPhone: teamMembers[0]?.phone || "",
-      targetTeamId,
+      targetTeamId: targetTeamId || teams[0]?.id,
       memberName,
       memberEmail,
       memberPhone,
@@ -208,7 +214,8 @@ export function CreateParticipantModal({ open, onClose, onSubmit, teams }) {
                 Select Existing Target Team
               </label>
               <select
-                value={targetTeamId}
+                required
+                value={targetTeamId || teams[0]?.id || ""}
                 onChange={(e) => setTargetTeamId(e.target.value)}
                 className="mt-1 h-10 w-full rounded-2xl field-token border border-token px-3 type-xs weight-semibold text-token-primary outline-none cursor-pointer"
               >
@@ -311,6 +318,11 @@ export function CreateParticipantModal({ open, onClose, onSubmit, teams }) {
           </>
         )}
 
+        {error && (
+          <p role="alert" className="text-token-error">
+            {error}
+          </p>
+        )}
         <div className="mt-6 flex justify-end gap-3 pt-2">
           <GlassButton
             type="button"

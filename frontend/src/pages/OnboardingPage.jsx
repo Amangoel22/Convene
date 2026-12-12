@@ -20,7 +20,13 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ConveneMark } from "@/components/brand/ConveneMark";
 import { useAppStore } from "@/store/useAppStore";
-import { addHoursToTimeString, cn, formatTimeString } from "@/lib/utils";
+import {
+  addHoursToTimeString,
+  cn,
+  formatTimeString,
+  localDateTime,
+  localDateInput,
+} from "@/lib/utils";
 import { getApiBase } from "@/lib/api";
 import { STORAGE_KEYS } from "@/constants/storage";
 import "@/styles/login.css";
@@ -42,7 +48,6 @@ const defaultStagesForType = {
       endTime: "09:30 AM",
       location: "Main Lobby",
       owner: "Registration Team",
-      status: "Completed",
     },
     {
       title: "Opening Ceremony",
@@ -50,7 +55,6 @@ const defaultStagesForType = {
       endTime: "10:15 AM",
       location: "Main Auditorium",
       owner: "Operations Team",
-      status: "Completed",
     },
     {
       title: "Hacking Round Launch",
@@ -58,7 +62,6 @@ const defaultStagesForType = {
       endTime: "03:00 PM",
       location: "Labs A–D",
       owner: "Technical Team",
-      status: "Completed",
     },
     {
       title: "Mentoring & Project Review",
@@ -66,7 +69,6 @@ const defaultStagesForType = {
       endTime: "05:30 PM",
       location: "Labs A–D",
       owner: "Technical Team",
-      status: "LIVE",
     },
     {
       title: "Judging & Final Demos",
@@ -74,7 +76,6 @@ const defaultStagesForType = {
       endTime: "07:30 PM",
       location: "Seminar Hall",
       owner: "Judging Team",
-      status: "Upcoming",
     },
     {
       title: "Closing Ceremony & Awards",
@@ -82,7 +83,6 @@ const defaultStagesForType = {
       endTime: "08:30 PM",
       location: "Main Auditorium",
       owner: "Stage Team",
-      status: "Upcoming",
     },
   ],
   Debate: [
@@ -92,7 +92,6 @@ const defaultStagesForType = {
       endTime: "10:00 AM",
       location: "Seminar Hall B",
       owner: "Debate Society Lead",
-      status: "Completed",
     },
     {
       title: "Preliminary Rounds",
@@ -100,7 +99,6 @@ const defaultStagesForType = {
       endTime: "01:00 PM",
       location: "Rooms 101–108",
       owner: "Logistics Lead",
-      status: "LIVE",
     },
     {
       title: "Quarter & Semi-Finals",
@@ -108,7 +106,6 @@ const defaultStagesForType = {
       endTime: "04:30 PM",
       location: "Rooms 101–104",
       owner: "Adjudication Panel",
-      status: "Upcoming",
     },
     {
       title: "Grand Finals & Valedictory",
@@ -116,7 +113,6 @@ const defaultStagesForType = {
       endTime: "06:30 PM",
       location: "Main Auditorium",
       owner: "Stage Team",
-      status: "Upcoming",
     },
   ],
   "Conference / Symposium": [
@@ -126,7 +122,6 @@ const defaultStagesForType = {
       endTime: "09:30 AM",
       location: "Reception Foyer",
       owner: "Hospitality Lead",
-      status: "Completed",
     },
     {
       title: "Inaugural Keynote Address",
@@ -134,7 +129,6 @@ const defaultStagesForType = {
       endTime: "11:00 AM",
       location: "Plenary Hall",
       owner: "Stage Lead",
-      status: "LIVE",
     },
     {
       title: "Panel Sessions & Paper Tracks",
@@ -142,7 +136,6 @@ const defaultStagesForType = {
       endTime: "01:30 PM",
       location: "Halls A, B & C",
       owner: "Academic Coordination",
-      status: "Upcoming",
     },
     {
       title: "Fireside Chat & Networking Luncheon",
@@ -150,7 +143,6 @@ const defaultStagesForType = {
       endTime: "03:00 PM",
       location: "Dining Pavilion",
       owner: "Logistics Team",
-      status: "Upcoming",
     },
   ],
   "Cultural Fest": [
@@ -160,7 +152,6 @@ const defaultStagesForType = {
       endTime: "11:30 AM",
       location: "Entry Gate 1 & 2",
       owner: "Security & Discipline Lead",
-      status: "Completed",
     },
     {
       title: "Acoustic & Battle of the Bands",
@@ -168,7 +159,6 @@ const defaultStagesForType = {
       endTime: "03:30 PM",
       location: "Open Air Theatre",
       owner: "Music Society",
-      status: "LIVE",
     },
     {
       title: "Street Play & Theatrics Circuit",
@@ -176,7 +166,6 @@ const defaultStagesForType = {
       endTime: "05:30 PM",
       location: "Central Courtyard",
       owner: "Drama Society",
-      status: "Upcoming",
     },
     {
       title: "Celebrity Pro-Night & DJ Finale",
@@ -184,7 +173,6 @@ const defaultStagesForType = {
       endTime: "10:00 PM",
       location: "Main Stadium",
       owner: "Festival Conveners",
-      status: "Upcoming",
     },
   ],
   "Sports Tournament": [
@@ -194,7 +182,6 @@ const defaultStagesForType = {
       endTime: "08:15 AM",
       location: "Sports Complex Office",
       owner: "Sports Secretary",
-      status: "Completed",
     },
     {
       title: "League Stage Fixtures",
@@ -202,7 +189,6 @@ const defaultStagesForType = {
       endTime: "01:00 PM",
       location: "Courts 1–4",
       owner: "Ground In-Charge",
-      status: "LIVE",
     },
     {
       title: "Semi-Final Clashes",
@@ -210,7 +196,6 @@ const defaultStagesForType = {
       endTime: "04:30 PM",
       location: "Main Arena",
       owner: "Match Officials",
-      status: "Upcoming",
     },
     {
       title: "Championship Finals & Trophy Presentation",
@@ -218,7 +203,6 @@ const defaultStagesForType = {
       endTime: "06:30 PM",
       location: "Main Arena",
       owner: "Dignitaries Desk",
-      status: "Upcoming",
     },
   ],
   "Workshop / Seminar": [
@@ -228,7 +212,6 @@ const defaultStagesForType = {
       endTime: "10:00 AM",
       location: "Computer Centre 2",
       owner: "Lab Coordinator",
-      status: "Completed",
     },
     {
       title: "Module 1: Foundations & Architecture",
@@ -236,7 +219,6 @@ const defaultStagesForType = {
       endTime: "12:30 PM",
       location: "Computer Centre 2",
       owner: "Speaker / Trainer",
-      status: "LIVE",
     },
     {
       title: "Hands-on Lab & Guided Coding",
@@ -244,7 +226,6 @@ const defaultStagesForType = {
       endTime: "04:00 PM",
       location: "Computer Centre 2",
       owner: "Teaching Assistants",
-      status: "Upcoming",
     },
     {
       title: "Q&A, Capstone Review & Certificate Dispatch",
@@ -252,7 +233,6 @@ const defaultStagesForType = {
       endTime: "05:00 PM",
       location: "Computer Centre 2",
       owner: "Program Manager",
-      status: "Upcoming",
     },
   ],
 };
@@ -261,6 +241,7 @@ const defaultStagesForType = {
 export function OnboardingPage() {
   const navigate = useNavigate();
   const events = useAppStore((state) => state.events);
+  const clearSession = useAppStore((state) => state.clearSession);
   const addEvent = useAppStore((state) => state.addEvent);
   const setActiveEvent = useAppStore((state) => state.setActiveEvent);
   const setRole = useAppStore((state) => state.setRole);
@@ -279,19 +260,13 @@ export function OnboardingPage() {
   // Step 2 Form States
   const [eventName, setEventName] = useState("");
   const [eventType, setEventType] = useState(eventTypes[0]);
-  const [eventDate, setEventDate] = useState(
-    new Date().toISOString().split("T")[0],
-  );
+  const [eventDate, setEventDate] = useState(localDateInput());
   const [location, setLocation] = useState("");
 
   // Step 3 Timing & Timeline Matrix
-  const [startDate, setStartDate] = useState(
-    new Date().toISOString().split("T")[0],
-  );
+  const [startDate, setStartDate] = useState(localDateInput());
   const [startTime, setStartTime] = useState("09:00 AM");
-  const [endDate, setEndDate] = useState(
-    new Date().toISOString().split("T")[0],
-  );
+  const [endDate, setEndDate] = useState(localDateInput());
   const [endTime, setEndTime] = useState("05:00 PM");
   const [duration, setDuration] = useState("8 Hours");
 
@@ -310,10 +285,12 @@ export function OnboardingPage() {
   // Dynamically calculate duration from timings
   useEffect(() => {
     if (!startDate || !endDate || !startTime || !endTime) return;
-    const startObj = new Date(`${startDate} ${startTime}`);
-    const endObj = new Date(`${endDate} ${endTime}`);
-    if (Number.isNaN(startObj.getTime()) || Number.isNaN(endObj.getTime()))
+    const startObj = localDateTime(startDate, startTime);
+    const endObj = localDateTime(endDate, endTime);
+    if (!startObj || !endObj) {
+      setDuration("Invalid Time Range");
       return;
+    }
 
     const diffMs = endObj - startObj;
     if (diffMs <= 0) {
@@ -363,13 +340,15 @@ export function OnboardingPage() {
         order: i + 1,
         title: stg.title,
         timeWindow: `${stg.startTime} – ${stg.endTime}`,
-        timeDisplay: stg.startTime,
+        startTime: stg.startTime,
+        endTime: stg.endTime,
         location: stg.location || location.trim() || "Main Venue",
         owner: stg.owner || "Organizing Team",
-        status: stg.status || "Upcoming",
         description: `${stg.title} at ${stg.location}.`,
       }));
       setStagesList(template);
+      setStartTime(template[0].startTime);
+      setEndTime(template.at(-1).endTime);
     }
 
     setStep(3);
@@ -378,7 +357,14 @@ export function OnboardingPage() {
   const handleAddStage = () => {
     if (!stageTitle.trim()) return;
 
-    const formattedStart = formatTimeString(stageStart) || "09:00 AM";
+    const start = localDateTime(startDate, stageStart);
+    const end = localDateTime(startDate, stageEnd);
+    if (!start || !end || end <= start) {
+      setLaunchError("Enter a valid stage start and a later end time.");
+      return;
+    }
+    setLaunchError(null);
+    const formattedStart = formatTimeString(stageStart);
     const formattedEnd = formatTimeString(stageEnd) || "10:00 AM";
 
     const newStageObj = {
@@ -386,10 +372,10 @@ export function OnboardingPage() {
       order: stagesList.length + 1,
       title: stageTitle.trim(),
       timeWindow: `${formattedStart} – ${formattedEnd}`,
-      timeDisplay: formattedStart,
+      startTime: formattedStart,
+      endTime: formattedEnd,
       location: stageVenue.trim() || location || "Main Venue",
       owner: "Organizing Team",
-      status: stagesList.length === 0 ? "LIVE" : "Upcoming",
       description: `${stageTitle.trim()} at ${stageVenue.trim() || location}.`,
     };
     setStagesList([...stagesList, newStageObj]);
@@ -421,16 +407,29 @@ export function OnboardingPage() {
       return;
     }
 
+    const start = localDateTime(startDate, startTime);
+    const end = localDateTime(endDate, endTime);
+    if (!start || !end || end <= start) {
+      setLaunchError("Enter a valid event start and a later end time.");
+      setIsLaunching(false);
+      return;
+    }
     const payload = {
       name: eventName.trim(),
       type: eventType,
-      startDate: startDate || new Date().toISOString().split("T")[0],
-      endDate: endDate || startDate || new Date().toISOString().split("T")[0],
+      startDate: startDate || localDateInput(),
+      endDate: endDate || startDate || localDateInput(),
       startTime,
       endTime,
       durationDisplay: duration || "24 Hours",
       primaryLocation: location.trim() || undefined,
-      stages: stagesList,
+      stages: stagesList.map((s) => ({
+        order: s.order,
+        title: s.title,
+        location: s.location,
+        startAt: localDateTime(startDate, s.startTime).toISOString(),
+        endAt: localDateTime(startDate, s.endTime).toISOString(),
+      })),
     };
 
     try {
@@ -609,7 +608,9 @@ export function OnboardingPage() {
                     Welcome to Convene
                   </h2>
                   <p className="mt-1.5 type-sm weight-medium text-token-secondary">
-                    Choose how you would like to set up your event workspace.
+                    {events.length
+                      ? "Choose an event you organize or create a new one."
+                      : "This workspace is for organizing teams. You can create an event or sign in with an organizer account."}
                   </p>
                 </div>
 
@@ -642,11 +643,10 @@ export function OnboardingPage() {
                       <Globe size={24} strokeWidth={2.5} />
                     </div>
                     <h3 className="mt-4 type-base weight-bold text-token-primary">
-                      Join Existing Event
+                      Open Existing Event
                     </h3>
                     <p className="mt-1.5 type-xs weight-medium text-token-secondary leading-relaxed">
-                      Access an event you have been assigned to or invited to
-                      join.
+                      Choose an event where you are on the organizing team.
                     </p>
                     <div className="mt-4 flex items-center gap-1.5 type-xs weight-bold text-token-accent">
                       <span>Select Assigned Event</span>
@@ -654,6 +654,16 @@ export function OnboardingPage() {
                     </div>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  className="type-xs weight-bold text-token-accent hover:underline"
+                  onClick={() => {
+                    clearSession();
+                    navigate("/login", { replace: true });
+                  }}
+                >
+                  Sign out
+                </button>
               </motion.div>
             )}
 
@@ -723,7 +733,7 @@ export function OnboardingPage() {
                     ) : (
                       <div className="rounded-2xl border border-token surface-token p-6 text-center space-y-3">
                         <p className="type-sm text-token-secondary">
-                          No existing events linked to your account yet.
+                          This account is not on an organizing team yet.
                         </p>
                         <button
                           type="button"

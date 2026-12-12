@@ -63,48 +63,21 @@ export const useAppStore = create((set) => ({
         hasOnboarded: true,
       };
     }),
-  updateActiveEventStages: (stageId, newStatus) =>
+  saveStage: (stage) =>
     set((state) => {
-      if (!state.activeEvent) return state;
-      const updatedStages = state.activeEvent.stages.map((s) =>
-        s.id === stageId ? { ...s, status: newStatus } : s,
-      );
-      const updatedActiveEvent = {
-        ...state.activeEvent,
-        stages: updatedStages,
+      const event = state.events.find((item) => item.id === stage.eventId);
+      if (!event) return state;
+      const stages = event.stages.some((item) => item.id === stage.id)
+        ? event.stages.map((item) => (item.id === stage.id ? stage : item))
+        : [...event.stages, stage];
+      const updatedEvent = { ...event, stages };
+      return {
+        events: state.events.map((item) =>
+          item.id === event.id ? updatedEvent : item,
+        ),
+        activeEvent:
+          state.activeEvent?.id === event.id ? updatedEvent : state.activeEvent,
       };
-      const updatedEvents = state.events.map((e) =>
-        e.id === state.activeEvent.id ? updatedActiveEvent : e,
-      );
-      return { activeEvent: updatedActiveEvent, events: updatedEvents };
-    }),
-  updateStageDetails: (stageId, updatedData) =>
-    set((state) => {
-      if (!state.activeEvent) return state;
-      const updatedStages = state.activeEvent.stages.map((s) =>
-        s.id === stageId ? { ...s, ...updatedData } : s,
-      );
-      const updatedActiveEvent = {
-        ...state.activeEvent,
-        stages: updatedStages,
-      };
-      const updatedEvents = state.events.map((e) =>
-        e.id === state.activeEvent.id ? updatedActiveEvent : e,
-      );
-      return { activeEvent: updatedActiveEvent, events: updatedEvents };
-    }),
-  addStageToActiveEvent: (newStage) =>
-    set((state) => {
-      if (!state.activeEvent) return state;
-      const updatedStages = [...state.activeEvent.stages, newStage];
-      const updatedActiveEvent = {
-        ...state.activeEvent,
-        stages: updatedStages,
-      };
-      const updatedEvents = state.events.map((e) =>
-        e.id === state.activeEvent.id ? updatedActiveEvent : e,
-      );
-      return { activeEvent: updatedActiveEvent, events: updatedEvents };
     }),
   deleteStageFromActiveEvent: (stageId) =>
     set((state) => {

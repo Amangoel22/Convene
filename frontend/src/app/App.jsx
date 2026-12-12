@@ -62,7 +62,9 @@ function RouteLoader() {
 }
 
 // Validates the persisted session before rendering protected application routes.
-function ProtectedRoute({ children }) {
+function ProtectedRoute({ children, requireTeam = false }) {
+  const activeEvent = useAppStore((state) => state.activeEvent);
+  const [loadFailed, setLoadFailed] = useState(false);
   const token =
     useAppStore((state) => state.token) ||
     localStorage.getItem(STORAGE_KEYS.authToken);
@@ -105,16 +107,21 @@ function ProtectedRoute({ children }) {
               });
               if (evRes.ok) {
                 const evData = await evRes.json();
-                const currentActiveId = useAppStore.getState().activeEvent?.id;
-                const formattedEvents = (evData.events || []).map((e) => ({
-                  ...e,
-                  duration: e.durationDisplay || "24 Hours",
-                  location: e.primaryLocation || "Main Venue",
-                  stages: (e.stages || []).map((stage) => ({
-                    ...stage,
-                    location: stage.location || stage.venue?.name || "",
-                  })),
-                }));
+                if (!isMounted) return;
+                const currentActiveId =
+                  useAppStore.getState().activeEvent?.id ??
+                  sessionStorage.getItem(`convene_event_${data.user.id}`);
+                const formattedEvents = (evData.events || [])
+                  .filter((event) => event.isOrganizingTeam)
+                  .map((e) => ({
+                    ...e,
+                    duration: e.durationDisplay || "24 Hours",
+                    location: e.primaryLocation || "Main Venue",
+                    stages: (e.stages || []).map((stage) => ({
+                      ...stage,
+                      location: stage.location || stage.venue?.name || "",
+                    })),
+                  }));
                 const targetActive =
                   formattedEvents.find((e) => e.id === currentActiveId) ||
                   formattedEvents[0] ||
@@ -128,11 +135,11 @@ function ProtectedRoute({ children }) {
                     targetActive?.accessLevel === "lead" ? "lead" : "member",
                 });
               } else {
-                useAppStore.setState({ eventsHydrated: true });
+                if (isMounted) setLoadFailed(true);
               }
             } catch (evErr) {
               console.warn("Could not sync user events:", evErr.message);
-              useAppStore.setState({ eventsHydrated: true });
+              if (isMounted) setLoadFailed(true);
             }
           }
         } else {
@@ -144,8 +151,7 @@ function ProtectedRoute({ children }) {
         }
       } catch (err) {
         console.warn("Backend auth check offline/failed:", err.message);
-        // Keep existing token if server temporary connection issue, or invalidate if unauthorized
-        if (isMounted) setIsValid(Boolean(token));
+        if (isMounted) setLoadFailed(true);
       } finally {
         if (isMounted) setIsValidating(false);
       }
@@ -168,9 +174,27 @@ function ProtectedRoute({ children }) {
     );
   }
 
+  if (loadFailed) {
+    return (
+      <main className="min-h-screen grid place-content-center gap-4 bg-token-page text-token-primary">
+        <p role="alert">Could not verify your organizing team access.</p>
+        <button
+          className="accent-button-token rounded-full px-4 py-2"
+          onClick={() => window.location.reload()}
+        >
+          Try again
+        </button>
+      </main>
+    );
+  }
+
   if (!isValid) {
     // Send unauthenticated deep links back to the public landing page.
     return <Navigate to="/" replace />;
+  }
+
+  if (requireTeam && !activeEvent?.isOrganizingTeam) {
+    return <Navigate to="/onboarding" replace />;
   }
 
   return children;
@@ -194,7 +218,7 @@ export function App() {
           />
           <Route
             element={
-              <ProtectedRoute>
+              <ProtectedRoute requireTeam>
                 <AppShell />
               </ProtectedRoute>
             }

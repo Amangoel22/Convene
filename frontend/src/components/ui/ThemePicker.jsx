@@ -63,33 +63,45 @@ export function ThemePicker({ compact = false, className = "" }) {
           role="menu"
           aria-label="Color themes"
         >
-          <div className="theme-picker-heading">Choose a Convene tone</div>
-          {CONVENE_THEME_OPTIONS.map((option) => (
-            <button
-              key={option.id}
-              type="button"
-              className={cn(
-                "theme-picker-option",
-                option.id === selectedTheme.id && "is-selected",
-              )}
-              onClick={() => handleThemeSelect(option.id)}
-              role="menuitemradio"
-              aria-checked={option.id === selectedTheme.id}
+          {[true, false].map((dark) => (
+            <div
+              role="group"
+              key={String(dark)}
+              aria-label={dark ? "Dark" : "Light"}
             >
-              <span
-                className="theme-picker-swatch"
-                style={{ "--theme-swatch": option.swatch }}
-              />
-              <span className="theme-picker-copy">
-                <span className="theme-picker-label">{option.label}</span>
-                <span className="theme-picker-description">
-                  {option.description}
-                </span>
-              </span>
-              {option.id === selectedTheme.id && (
-                <Check size={15} className="theme-picker-check" />
-              )}
-            </button>
+              <div className="theme-picker-heading">
+                {dark ? "Dark" : "Light"}
+              </div>
+              {CONVENE_THEME_OPTIONS.filter(
+                (option) => Boolean(option.dark) === dark,
+              ).map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  className={cn(
+                    "theme-picker-option",
+                    option.id === selectedTheme.id && "is-selected",
+                  )}
+                  onClick={() => handleThemeSelect(option.id)}
+                  role="menuitemradio"
+                  aria-checked={option.id === selectedTheme.id}
+                >
+                  <span
+                    className="theme-picker-swatch"
+                    style={{ "--theme-swatch": option.swatch }}
+                  />
+                  <span className="theme-picker-copy">
+                    <span className="theme-picker-label">{option.label}</span>
+                    <span className="theme-picker-description">
+                      {option.description}
+                    </span>
+                  </span>
+                  {option.id === selectedTheme.id && (
+                    <Check size={15} className="theme-picker-check" />
+                  )}
+                </button>
+              ))}
+            </div>
           ))}
         </div>
       )}

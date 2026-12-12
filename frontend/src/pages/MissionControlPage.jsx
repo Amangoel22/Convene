@@ -1,7 +1,6 @@
 // Shows the event dashboard, timeline, and assignments for the active user.
 import {
   ArrowRight,
-  AlertTriangle,
   Check,
   CheckSquare,
   Clock,
@@ -13,9 +12,9 @@ import { Link } from "react-router-dom";
 import {
   cn,
   formatDisplayTime,
-  getStageStatus,
-  isEventComplete,
-  parseTimeString,
+  indiaClock,
+  eventTimeline,
+  localDateInput,
 } from "@/lib/utils";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { PriorityBadge } from "@/components/common/PriorityBadge";
@@ -58,7 +57,8 @@ export function MissionControlPage() {
   const [duties, setDuties] = useState(initialOrganizerDuties);
   const [tasks, setTasks] = useState(initialOrganizerTasks);
   const [tasksLoading, setTasksLoading] = useState(true);
-  const [hasUrgentIssue] = useState(false);
+  const [summary, setSummary] = useState(null);
+
   const [now, setNow] = useState(new Date());
 
   // Tick every second to update current time
@@ -75,6 +75,35 @@ export function MissionControlPage() {
     setTasksLoading(true);
     const token = localStorage.getItem(STORAGE_KEYS.authToken);
     const apiBase = getApiBase();
+    const headers = { Authorization: `Bearer ${token}` };
+    let cancelled = false;
+    async function loadSummary() {
+      try {
+        const responses = await Promise.all(
+          ["issues", "organizing-teams"].map((name) =>
+            fetch(`${apiBase}/events/${activeEvent.id}/${name}`, { headers }),
+          ),
+        );
+        if (responses.some((response) => !response.ok)) throw new Error();
+        const [{ issues }, { teams }] = await Promise.all(
+          responses.map((response) => response.json()),
+        );
+        const open = issues.filter((issue) =>
+          ["Open", "In_Progress"].includes(issue.status),
+        );
+        const crew = teams.flatMap((team) => team.members);
+        if (!cancelled)
+          setSummary({
+            open: open.length,
+            crew: crew.length,
+            joined: crew.filter((member) => member.userId).length,
+          });
+      } catch {
+        if (!cancelled) setSummary(null);
+      }
+    }
+    loadSummary();
+    window.addEventListener("focus", loadSummary);
     Promise.all([
       fetch(`${apiBase}/events/${activeEvent.id}/tasks`, {
         headers: { Authorization: `Bearer ${token}` },
@@ -94,12 +123,20 @@ export function MissionControlPage() {
           ]);
         setTasks(
           eventTasks
-            .filter((task) => task.assignedOrgMember?.userId === currentUser.id)
+            .filter(
+              (task) =>
+                task.assignedOrgMember?.userId === currentUser.id ||
+                task.additionalMembers?.some(
+                  (m) => m.userId === currentUser.id,
+                ),
+            )
             .map((task) => ({
               ...task,
               completed: task.status === "Completed",
               time: task.dueAt
-                ? new Date(task.dueAt).toLocaleDateString()
+                ? new Date(task.dueAt).toLocaleDateString("en-IN", {
+                    timeZone: "Asia/Kolkata",
+                  })
                 : "No due date",
               area: task.orgTeam?.name || "Unassigned",
               status:
@@ -113,169 +150,27 @@ export function MissionControlPage() {
         setDuties([]);
       })
       .finally(() => setTasksLoading(false));
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", loadSummary);
+    };
   }, [activeEvent?.id, currentUser?.id, eventsHydrated]);
 
-  // Keeps the stage collection referentially stable between event updates.
-  const rawStages = useMemo(
-    () => activeEvent?.stages ?? [],
-    [activeEvent?.stages],
-  );
-  const eventIsComplete = isEventComplete(activeEvent, now);
-
-  // Evaluate dynamic status based on current real-time clock
-  const evaluatedStages = useMemo(() => {
-    return rawStages.map((s) => ({
-      ...s,
-      calculatedStatus: eventIsComplete ? "Completed" : getStageStatus(s, now),
-    }));
-  }, [eventIsComplete, rawStages, now]);
-
-  const liveStageIndex = evaluatedStages.findIndex(
-    (s) => s.calculatedStatus === "LIVE",
-  );
-  const liveStage =
-    liveStageIndex !== -1
-      ? evaluatedStages[liveStageIndex]
-      : rawStages.find((s) => s.status === "LIVE");
-  const upcomingStage = evaluatedStages.find(
-    (s) => s.calculatedStatus === "Upcoming",
-  );
-  const completedCount = evaluatedStages.filter(
-    (s) => s.calculatedStatus === "Completed",
-  ).length;
-
-  // Compute continuous timeline line progress percentage across all stages
-  const lineProgressPercent = useMemo(() => {
-    if (
-      eventIsComplete ||
-      (evaluatedStages.length > 0 && completedCount === evaluatedStages.length)
-    )
-      return 100;
-    if (evaluatedStages.length <= 1) return 0;
-    const totalSegments = evaluatedStages.length - 1;
-
-    if (liveStageIndex !== -1) {
-      const curStage = evaluatedStages[liveStageIndex];
-      let startDateObj = curStage.startAt ? new Date(curStage.startAt) : null;
-      let endDateObj = curStage.endAt ? new Date(curStage.endAt) : null;
-
-      if (
-        (!startDateObj || Number.isNaN(startDateObj.getTime())) &&
-        curStage.timeWindow
-      ) {
-        const parts = curStage.timeWindow.split(/[–—-]/);
-        startDateObj = parseTimeString(parts[0]?.trim(), now);
-        endDateObj = parseTimeString(parts[1]?.trim(), now);
-      }
-
-      if (
-        startDateObj &&
-        endDateObj &&
-        endDateObj.getTime() > startDateObj.getTime()
-      ) {
-        const totalDuration = endDateObj.getTime() - startDateObj.getTime();
-        const elapsed = Math.max(
-          0,
-          Math.min(totalDuration, now.getTime() - startDateObj.getTime()),
-        );
-        const withinStageFraction = elapsed / totalDuration; // accurately 0.0 to 1.0 based on current time
-        const overallFraction =
-          (liveStageIndex + withinStageFraction) / totalSegments;
-        return Math.min(100, Math.max(0, Math.round(overallFraction * 100)));
-      }
-      return Math.min(100, Math.round((liveStageIndex / totalSegments) * 100));
-    }
-
-    // When no stage is LIVE, line reaches the last completed stage node (not beyond it)
-    if (completedCount <= 0) return 0;
-    const lastCompletedIndex = Math.min(totalSegments, completedCount - 1);
-    return Math.min(
-      100,
-      Math.round((lastCompletedIndex / totalSegments) * 100),
-    );
-  }, [eventIsComplete, evaluatedStages, liveStageIndex, completedCount, now]);
-
-  // Overall schedule completion percentage based on total stages
-  const scheduleProgressPercent = useMemo(() => {
-    if (
-      eventIsComplete ||
-      (rawStages.length > 0 && completedCount === rawStages.length)
-    )
-      return 100;
-    if (rawStages.length === 0) return 0;
-
-    if (liveStageIndex !== -1) {
-      const curStage = evaluatedStages[liveStageIndex];
-      let startDateObj = curStage.startAt ? new Date(curStage.startAt) : null;
-      let endDateObj = curStage.endAt ? new Date(curStage.endAt) : null;
-      let fraction = 0;
-      if (
-        startDateObj &&
-        endDateObj &&
-        endDateObj.getTime() > startDateObj.getTime()
-      ) {
-        fraction = Math.max(
-          0,
-          Math.min(
-            1,
-            (now.getTime() - startDateObj.getTime()) /
-              (endDateObj.getTime() - startDateObj.getTime()),
-          ),
-        );
-      }
-      return Math.min(
-        99,
-        Math.round(((completedCount + fraction) / rawStages.length) * 100),
-      );
-    }
-
-    return Math.min(100, Math.round((completedCount / rawStages.length) * 100));
-  }, [
-    eventIsComplete,
-    rawStages.length,
+  const {
+    stages: evaluatedStages,
+    liveStage,
+    progressPercent,
+    upcomingStage,
     completedCount,
-    liveStageIndex,
-    evaluatedStages,
-    now,
-  ]);
-
-  const progressPercent = scheduleProgressPercent;
-
-  // Live countdown timer in JavaScript synced with target upcoming stage / event time
-  const [secondsRemaining, setSecondsRemaining] = useState(0);
-
-  useEffect(() => {
-    // Calculates the countdown target for the current event state.
-    function calculateTargetSeconds() {
-      let parsedTarget = upcomingStage?.startAt
-        ? new Date(upcomingStage.startAt)
-        : null;
-
-      if (!parsedTarget || Number.isNaN(parsedTarget.getTime())) {
-        if (activeEvent?.startDate && activeEvent?.startTime) {
-          parsedTarget = new Date(
-            `${activeEvent.startDate}T${activeEvent.startTime}`,
-          );
-        } else if (activeEvent?.startTime) {
-          parsedTarget = parseTimeString(activeEvent.startTime.trim(), now);
-        }
-      }
-
-      if (parsedTarget && !Number.isNaN(parsedTarget.getTime())) {
-        const diff = Math.floor(
-          (parsedTarget.getTime() - now.getTime()) / 1000,
-        );
-        return diff > 0 ? diff : 0;
-      }
-
-      return 0;
-    }
-
-    setSecondsRemaining(calculateTargetSeconds());
-  }, [upcomingStage, activeEvent, now]);
+    complete: eventIsComplete,
+    upcoming: eventIsUpcoming,
+    secondsRemaining,
+  } = useMemo(() => eventTimeline(activeEvent, now), [activeEvent, now]);
 
   const formatCountdown = (totalSeconds) => {
     if (totalSeconds <= 0) return "00:00:00";
+    if (totalSeconds >= 86400)
+      return `${Math.floor(totalSeconds / 86400)}d ${Math.floor(totalSeconds / 3600) % 24}h ${Math.floor(totalSeconds / 60) % 60}m`;
     const hours = String(Math.floor(totalSeconds / 3600)).padStart(2, "0");
     const minutes = String(Math.floor((totalSeconds % 3600) / 60)).padStart(
       2,
@@ -325,34 +220,89 @@ export function MissionControlPage() {
     }
   };
 
+  const days = new Map();
+  for (const stage of evaluatedStages) {
+    const day = localDateInput(new Date(stage.startAt));
+    if (!days.has(day)) days.set(day, []);
+    days.get(day).push(stage);
+  }
+  const completedTasks = tasks.filter((task) => task.completed).length;
+  const metrics = [
+    [
+      eventIsComplete ? "My completed tasks" : "My pending tasks",
+      tasksLoading
+        ? "…"
+        : eventIsComplete
+          ? completedTasks
+          : tasks.length - completedTasks,
+      eventIsComplete ? "/tasks?mine=completed" : "/tasks?mine=pending",
+    ],
+    [
+      eventIsComplete ? "My shifts" : "My upcoming shifts",
+      tasksLoading
+        ? "…"
+        : eventIsComplete
+          ? duties.length
+          : duties.filter((d) => new Date(d.startAt) > now).length,
+      eventIsComplete ? "/duties?mine=all" : "/duties?mine=upcoming",
+    ],
+    ["Unresolved issues", summary?.open ?? "—", "/issues"],
+  ];
   return (
-    <div className="space-y-9 w-full max-w-[1360px] mx-auto pb-16 pt-2">
-      {/* Header */}
-      <div>
-        <PageTitle size="hero" className="weight-extrabold">
-          Good morning
+    <div className="space-y-5 w-full max-w-[1360px] mx-auto pb-10">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <PageTitle>
+          Good{" "}
+          {indiaClock(now) < "12:00"
+            ? "morning"
+            : indiaClock(now) < "17:00"
+              ? "afternoon"
+              : "evening"}
           {currentUser?.name ? `, ${currentUser.name.split(" ")[0]}` : ""}
         </PageTitle>
-        <p className="mt-2 type-base text-token-secondary weight-medium">
-          Here is what requires your operational focus for{" "}
-          <span className="weight-bold text-token-accent">
-            {activeEvent?.name || "your event"}
-          </span>{" "}
-          today.
-        </p>
+        {eventIsUpcoming && summary && (
+          <Link
+            to="/teams"
+            className="type-xs text-token-accent weight-semibold"
+          >
+            {summary.joined} of {summary.crew} crew joined →
+          </Link>
+        )}
+        {eventIsComplete && (
+          <div className="flex gap-3 text-token-accent type-xs">
+            <Link to="/participants">Attendance report →</Link>
+            <Link to="/tasks">Task report →</Link>
+          </div>
+        )}
       </div>
-
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        {metrics.map(([label, value, path]) => (
+          <Link
+            key={path}
+            to={path}
+            className="rounded-2xl surface-card-token border border-token hover:border-token-accent p-4"
+          >
+            <span className="flex items-center justify-between type-xs text-token-secondary weight-semibold">
+              {label}
+              <ArrowRight size={14} />
+            </span>
+            <strong className="block mt-1 type-2xl text-token-primary">
+              {value}
+            </strong>
+          </Link>
+        ))}
+      </div>
       {/* Hero Surface */}
       <section
         aria-label="Current event status"
-        className="rounded-3xl surface-card-token border border-token p-7 md:p-9 space-y-8 shadow-token-soft relative overflow-hidden"
+        className="rounded-3xl surface-card-token border border-token p-4 md:p-6 space-y-5 shadow-token-soft relative overflow-hidden"
       >
         {/* Top Split: Left Event Info & Right Next Stage / Countdown */}
         <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
           {/* Left Zone: Active Stage Details */}
-          <div className="space-y-4 max-w-2xl">
+          <div className="min-w-0 space-y-3 max-w-2xl">
             <div className="flex flex-wrap items-center gap-3">
-              <span className="type-xs weight-extrabold text-token-accent accent-surface-token px-3 py-1 rounded-full uppercase tracking-wider">
+              <span className="truncate max-w-full type-xs weight-extrabold text-token-accent accent-surface-token px-3 py-1 rounded-full uppercase tracking-wider">
                 {activeEvent?.name || "No Event Selected"} •{" "}
                 {activeEvent?.type || "Event"}
               </span>
@@ -371,14 +321,16 @@ export function MissionControlPage() {
             </div>
 
             <div>
-              <h2 className="type-3xl md:type-4xl weight-extrabold text-token-primary tracking-tight">
+              <h2 className="type-2xl md:type-3xl weight-extrabold text-token-primary tracking-tight">
                 {eventIsComplete
                   ? "Event Completed"
                   : liveStage
                     ? liveStage.title
-                    : activeEvent
-                      ? "Event In Progress"
-                      : "No Active Event"}
+                    : eventIsUpcoming
+                      ? "Upcoming Event"
+                      : upcomingStage
+                        ? "Between Stages"
+                        : "Event In Progress"}
               </h2>
               <div className="mt-2 flex flex-wrap items-center gap-3 type-sm weight-semibold text-token-secondary">
                 {(liveStage?.location ||
@@ -397,7 +349,7 @@ export function MissionControlPage() {
                   <span className="inline-flex items-center gap-1.5 accent-surface-token px-3 py-1 rounded-full type-xs weight-bold text-token-accent font-mono">
                     <Clock size={14} /> {activeEvent.duration} (
                     {activeEvent.startTime || "09:00"} –{" "}
-                    {activeEvent.endTime || "21:00"})
+                    {activeEvent.endTime || "21:00"} IST)
                   </span>
                 )}
               </div>
@@ -408,23 +360,30 @@ export function MissionControlPage() {
           <div className="flex flex-col sm:flex-row lg:flex-col items-start lg:items-end justify-between gap-4 shrink-0 pt-4 lg:pt-0 border-t lg:border-t-0 border-subtle-token">
             <div className="text-left lg:text-right rounded-2xl surface-token border border-subtle-token p-3.5 w-full sm:w-auto lg:w-56">
               <span className="type-10 weight-bold uppercase tracking-wider text-token-muted block">
-                {eventIsComplete ? "EVENT STATUS" : "UPCOMING STAGE"}
+                {eventIsComplete
+                  ? "EVENT STATUS"
+                  : upcomingStage
+                    ? "UPCOMING STAGE"
+                    : "EVENT STATUS"}
               </span>
               <span className="type-sm weight-extrabold text-token-primary block mt-0.5 truncate">
                 {eventIsComplete
                   ? "Completed"
-                  : upcomingStage?.title || "No Upcoming Stages"}
+                  : upcomingStage?.title ||
+                    (eventIsUpcoming ? "Upcoming" : "No Upcoming Stages")}
               </span>
-              <div className="mt-2 pt-2 border-t border-subtle-token flex items-center justify-between">
-                <span className="type-11 weight-semibold text-token-muted">
-                  {eventIsComplete ? "Timeline" : "Starts in"}
-                </span>
-                <span className="type-base font-mono weight-extrabold text-token-accent">
-                  {eventIsComplete
-                    ? "100% complete"
-                    : formatCountdown(secondsRemaining)}
-                </span>
-              </div>
+              {(eventIsComplete || secondsRemaining > 0) && (
+                <div className="mt-2 pt-2 border-t border-subtle-token flex items-center justify-between">
+                  <span className="type-11 weight-semibold text-token-muted">
+                    {eventIsComplete ? "Timeline" : "Starts in"}
+                  </span>
+                  <span className="type-base font-mono weight-extrabold text-token-accent">
+                    {eventIsComplete
+                      ? "100% complete"
+                      : formatCountdown(secondsRemaining)}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -436,153 +395,68 @@ export function MissionControlPage() {
               Run of Show Progress
             </span>
             <span className="text-token-secondary type-xs weight-medium">
-              {completedCount} of {rawStages.length} completed ·{" "}
+              {completedCount} of {evaluatedStages.length} completed ·{" "}
               {progressPercent}% through event schedule
             </span>
           </div>
 
-          {/* Horizontal Stage Rail */}
-          <div className="relative pt-2 pb-1">
-            <div className="flex items-center justify-between text-center relative z-10 gap-2">
-              {evaluatedStages.map((stg, i) => {
-                const status = stg.calculatedStatus || stg.status;
-                const isCurrent = status === "LIVE" || status === "current";
-                const isCompleted =
-                  status === "Completed" || status === "completed";
-
-                return (
-                  <div
-                    key={stg.id || i}
-                    className="flex flex-col items-center gap-2 group cursor-pointer flex-1 min-w-0"
+          <progress
+            className="w-full h-2 accent-blue-600"
+            aria-label="Schedule progress"
+            max="100"
+            value={progressPercent}
+          />
+          {[...days.entries()].map(([day, stages], index) => (
+            <div key={day}>
+              <h3 className="type-xs weight-bold text-token-secondary mb-2">
+                Day {index + 1} ·{" "}
+                {new Date(day).toLocaleDateString("en-IN", {
+                  timeZone: "Asia/Kolkata",
+                  day: "numeric",
+                  month: "short",
+                })}
+              </h3>
+              <div className="flex gap-2 overflow-x-auto pb-1 snap-x">
+                {stages.map((stage) => (
+                  <Link
+                    to="/run-of-show"
+                    key={stage.id}
+                    className={cn(
+                      "min-w-44 flex-1 snap-start rounded-xl px-3 py-2 border",
+                      stage.status === "LIVE"
+                        ? "border-token-accent accent-surface-token"
+                        : "border-subtle-token surface-token",
+                    )}
                   >
-                    {/* Node Circle */}
-                    <div className="relative flex items-center justify-center shrink-0 h-7 w-7">
-                      {isCurrent && (
-                        <>
-                          {/* Animated Radar Pulse Wave */}
-                          <span
-                            className="absolute inset-0 rounded-full animate-ping pointer-events-none opacity-75"
-                            style={{
-                              background:
-                                "var(--color-primary-accent, #3B6FD4)",
-                            }}
-                          />
-                          {/* Ambient Glowing Halo */}
-                          <span
-                            className="absolute -inset-1.5 rounded-full pointer-events-none animate-pulse"
-                            style={{
-                              background:
-                                "var(--color-primary-accent, #3B6FD4)",
-                              filter: "blur(6px)",
-                              opacity: 0.7,
-                            }}
-                          />
-                        </>
-                      )}
-
-                      <div
-                        className={cn(
-                          "rounded-full transition-all flex items-center justify-center relative z-10",
-                          isCurrent
-                            ? "h-5 w-5 bg-token-accent border-2 border-white dark:border-zinc-900"
-                            : isCompleted
-                              ? "h-4 w-4 bg-token-success border-2 border-token-success"
-                              : "h-4 w-4 field-token border-2 border-token-medium",
-                        )}
-                        style={
-                          isCurrent
-                            ? {
-                                boxShadow:
-                                  "0 0 16px 4px var(--color-primary-accent, #3B6FD4), 0 0 32px 8px color-mix(in srgb, var(--color-primary-accent, #3B6FD4) 50%, transparent)",
-                              }
-                            : undefined
-                        }
-                      >
-                        {isCurrent && (
-                          <span className="h-1.5 w-1.5 rounded-full bg-white shadow-sm" />
-                        )}
-                        {isCompleted && (
-                          <Check
-                            size={9}
-                            className="text-token-inverse stroke-[3]"
-                          />
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Stage Name */}
+                    <span className="block type-xs weight-bold text-token-primary">
+                      {stage.title}
+                    </span>
+                    <span className="block type-11 text-token-secondary">
+                      {formatDisplayTime(new Date(stage.startAt))} –{" "}
+                      {formatDisplayTime(new Date(stage.endAt))}
+                    </span>
                     <span
                       className={cn(
-                        "type-xs weight-semibold truncate w-full text-center",
-                        isCurrent
-                          ? "text-token-accent weight-bold"
-                          : isCompleted
-                            ? "text-token-secondary"
+                        "type-10 weight-bold",
+                        stage.status === "Completed"
+                          ? "text-token-success"
+                          : stage.status === "LIVE"
+                            ? "text-token-accent"
                             : "text-token-muted",
                       )}
                     >
-                      {stg.title || stg.name}
+                      {stage.status}
                     </span>
-
-                    {/* Event Timing Below Name */}
-                    <span
-                      className={cn(
-                        "type-11 font-mono weight-medium truncate w-full text-center",
-                        isCurrent
-                          ? "text-token-accent weight-bold"
-                          : isCompleted
-                            ? "text-token-muted"
-                            : "text-token-inverse-muted",
-                      )}
-                    >
-                      {stg.timeWindow ||
-                        stg.timeDisplay ||
-                        (stg.startAt && stg.endAt
-                          ? `${formatDisplayTime(new Date(stg.startAt))} – ${formatDisplayTime(new Date(stg.endAt))}`
-                          : stg.time)}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Connecting Line */}
-            {evaluatedStages.length > 1 && (
-              <div
-                className="absolute top-[22px] -translate-y-1/2 h-0.5 hover-token z-0"
-                style={{
-                  left: `${100 / (evaluatedStages.length * 2)}%`,
-                  right: `${100 / (evaluatedStages.length * 2)}%`,
-                }}
-              >
-                {/* Active/Live progress line advancing forward towards next stage */}
-                <div
-                  className="absolute top-0 bottom-0 left-0 bg-token-accent transition-all duration-300"
-                  style={{
-                    width: `${lineProgressPercent}%`,
-                  }}
-                />
-                {/* Past completed stages strictly in green */}
-                <div
-                  className="absolute top-0 bottom-0 left-0 bg-token-success transition-all duration-300 z-10"
-                  style={{
-                    width: `${Math.min(
-                      100,
-                      Math.round(
-                        ((liveStageIndex !== -1
-                          ? liveStageIndex
-                          : completedCount === evaluatedStages.length
-                            ? evaluatedStages.length - 1
-                            : Math.max(0, completedCount - 1)) /
-                          (evaluatedStages.length - 1)) *
-                          100,
-                      ),
-                    )}%`,
-                  }}
-                />
+                  </Link>
+                ))}
               </div>
-            )}
-          </div>
+            </div>
+          ))}
+          {!days.size && (
+            <Link to="/run-of-show" className="type-sm text-token-accent">
+              View schedule →
+            </Link>
+          )}
         </div>
       </section>
 
@@ -595,11 +469,14 @@ export function MissionControlPage() {
         >
           <div className="flex items-center justify-between">
             <h3 className="type-20 weight-bold text-token-primary">
-              Your Duties
+              <Link to="/duties?mine=all">Your Duties</Link>
             </h3>
-            <span className="type-xs weight-medium text-token-muted">
-              Assigned shift roles
-            </span>
+            <Link
+              to="/duties?mine=all"
+              className="type-xs weight-semibold text-token-accent inline-flex items-center gap-1"
+            >
+              View all <ArrowRight size={13} />
+            </Link>
           </div>
 
           <div className="rounded-3xl surface-card-token border border-token p-3 shadow-token-card">
@@ -659,10 +536,10 @@ export function MissionControlPage() {
         >
           <div className="flex items-center justify-between">
             <h3 className="type-20 weight-bold text-token-primary">
-              Your Tasks
+              <Link to="/tasks?mine=all">Your Tasks</Link>
             </h3>
             <Link
-              to="/tasks"
+              to="/tasks?mine=all"
               className="type-xs weight-semibold text-token-accent hover:text-token-accent-dark transition-colors inline-flex items-center gap-1"
             >
               View all <ArrowRight size={13} />
@@ -693,16 +570,18 @@ export function MissionControlPage() {
                 .map((task) => (
                   <div
                     key={task.id}
-                    onClick={() => toggleTask(task.id)}
                     className={cn(
-                      "group flex items-start gap-3 py-3.5 px-3 rounded-xl cursor-pointer transition-colors duration-150",
+                      "flex items-center gap-3 py-3.5 px-3 rounded-xl transition-colors duration-150",
                       task.completed ? "opacity-75" : "hover-surface-token ",
                     )}
                   >
                     <button
                       type="button"
                       aria-label={`Toggle ${task.title}`}
-                      className="mt-0.5 shrink-0 text-token-muted group-hover:text-token-primary transition-colors"
+                      onClick={() => toggleTask(task.id)}
+                      role="checkbox"
+                      aria-checked={task.completed}
+                      className="grid h-9 w-9 -mx-2 place-items-center shrink-0 rounded-lg cursor-pointer text-token-muted hover:text-token-primary hover:field-token transition-colors"
                     >
                       {task.completed ? (
                         <CheckSquare size={17} className="text-token-success" />
@@ -732,34 +611,6 @@ export function MissionControlPage() {
           </div>
         </section>
       </div>
-
-      {/* Operational Attention Alert Banner */}
-      {hasUrgentIssue && (
-        <section aria-label="Operational alerts" className="pt-2">
-          <div className="flex items-center justify-between rounded-2xl surface-card-token border border-token-warning-soft px-5 py-3.5 type-xs weight-medium text-token-primary shadow-token-card">
-            <div className="flex items-center gap-3">
-              <div className="flex h-7 w-7 items-center justify-center rounded-full bg-token-warning/15 text-token-warning">
-                <AlertTriangle size={15} />
-              </div>
-              <div>
-                <span className="weight-bold text-token-primary">
-                  Needs Attention:
-                </span>{" "}
-                <span className="text-token-secondary">
-                  2 unresolved issues flagged in Technical Team (WiFi latency in
-                  Lab C).
-                </span>
-              </div>
-            </div>
-            <Link
-              to="/issues"
-              className="weight-bold text-token-accent hover:text-token-accent-dark shrink-0 type-xs inline-flex items-center gap-1"
-            >
-              Resolve <ArrowRight size={13} />
-            </Link>
-          </div>
-        </section>
-      )}
     </div>
   );
 }

@@ -1,4 +1,3 @@
-// Purpose: ParticipantsPage implements this source module.
 import { FileDown, FileUp, Plus, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { EmptyState } from "@/components/common/EmptyState";
@@ -48,6 +47,7 @@ export function ParticipantsPage() {
   const [selectedMember, setSelectedMember] = useState(null);
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
   const role = useAppStore((state) => state.role);
@@ -58,27 +58,9 @@ export function ParticipantsPage() {
   const loadEventTeams = useCallback(async () => {
     setLoading(true);
     const token = localStorage.getItem(STORAGE_KEYS.authToken);
-    let eventId = activeEvent?.id;
+    const eventId = activeEvent.id;
 
     try {
-      if (!eventId && token) {
-        const eventsRes = await fetch(`${API_BASE}/events`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (eventsRes.ok) {
-          const eventsData = await eventsRes.json();
-          if (eventsData.events?.length > 0) {
-            eventId = eventsData.events[0].id;
-          }
-        }
-      }
-
-      if (!eventId) {
-        if (activeEvent?.teams) setTeams(activeEvent.teams);
-        setLoading(false);
-        return;
-      }
-
       const res = await fetch(`${API_BASE}/events/${eventId}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
@@ -88,17 +70,9 @@ export function ParticipantsPage() {
         const rawTeams = data.event?.participantTeams || [];
         const rawParticipants = data.event?.participants || [];
 
-        const participantStatusMap = {};
-        const participantNotesMap = {};
-        rawParticipants.forEach((ep) => {
-          const uId = ep.userId || ep.user?.id;
-          if (uId) {
-            let st = ep.checkInStatus || "Confirmed";
-            if (st === "Checked_In") st = "Checked In";
-            participantStatusMap[uId] = st;
-            participantNotesMap[uId] = ep.internalNotes || "";
-          }
-        });
+        const registrations = new Map(
+          rawParticipants.map((ep) => [ep.userId || ep.user?.id, ep]),
+        );
 
         const mappedTeams = rawTeams.map((t) => {
           const leadMember =
@@ -120,20 +94,20 @@ export function ParticipantsPage() {
               };
 
           const members = (t.members || []).map((m) => {
-            const userId = m.user?.id || m.userId || m.id;
-            const memberStatus =
-              (userId && participantStatusMap[userId]) || "Unconfirmed";
-            const memberNotes = (userId && participantNotesMap[userId]) || "";
-
+            const userId = m.userId || m.user?.id;
+            const registration = registrations.get(userId);
+            const checkInStatus = registration?.checkInStatus || "Unconfirmed";
             return {
-              id: userId,
+              id: registration?.id,
+              userId,
               name: m.user?.name || "Participant",
               email: m.user?.email || "participant@convene.test",
               phone: m.user?.phone || "N/A",
               college: t.description || "Convene Campus",
               role: m.role === "lead" ? "Team Lead" : "Member",
-              status: memberStatus,
-              notes: memberNotes,
+              status:
+                checkInStatus === "Checked_In" ? "Checked In" : checkInStatus,
+              notes: registration?.internalNotes || "",
               initials: m.user?.name
                 ? m.user.name.substring(0, 2).toUpperCase()
                 : "P",
@@ -153,7 +127,7 @@ export function ParticipantsPage() {
         });
 
         const teamUserIds = new Set(
-          mappedTeams.flatMap((t) => t.members.map((m) => m.id)),
+          mappedTeams.flatMap((t) => t.members.map((m) => m.userId)),
         );
 
         rawParticipants.forEach((ep) => {
@@ -164,6 +138,7 @@ export function ParticipantsPage() {
 
             mappedTeams.push({
               id: ep.id,
+              standalone: true,
               team: ep.participantCode || `IND-${ep.user.id.substring(0, 4)}`,
               teamName: `${ep.user.name}'s Team`,
               college: "Individual",
@@ -179,7 +154,8 @@ export function ParticipantsPage() {
               },
               members: [
                 {
-                  id: ep.user.id,
+                  id: ep.id,
+                  userId: ep.user.id,
                   name: ep.user.name,
                   email: ep.user.email,
                   phone: ep.user.phone || "N/A",
@@ -204,7 +180,7 @@ export function ParticipantsPage() {
       console.warn("Failed to fetch event teams from backend:", err.message);
     }
 
-    if (activeEvent?.teams) setTeams(activeEvent.teams);
+    setTeams([]);
     setLoading(false);
   }, [activeEvent]);
 
@@ -239,6 +215,7 @@ export function ParticipantsPage() {
             team.team,
             team.teamName,
             team.leader?.name,
+            ...team.members.flatMap((m) => [m.name, m.email, m.phone]),
             team.college,
             team.status,
           ].some((value) => value && value.toLowerCase().includes(query));
@@ -257,174 +234,81 @@ export function ParticipantsPage() {
   }, [college, debouncedSearch, sort, status, teams, teamMatchesStatus]);
 
   const handleCloseDrawer = () => {
+    setError("");
     setSelectedTeam(null);
     setSelectedMember(null);
   };
 
-  const handleUpdateTeamStatus = async (teamId, newStatus) => {
-    setTeams((prev) =>
-      prev.map((t) => (t.id === teamId ? { ...t, status: newStatus } : t)),
-    );
-    setSelectedTeam((prev) =>
-      prev && prev.id === teamId ? { ...prev, status: newStatus } : prev,
-    );
-
-    const token = localStorage.getItem(STORAGE_KEYS.authToken);
+  // The server must confirm the change before the drawer or list reflects it.
+  const saveRecord = async (teamId, memberId, changes) => {
+    const isMember = Boolean(memberId);
+    const path = isMember
+      ? `participants/${memberId}/status`
+      : `teams/${teamId}/${changes.status ? "status" : "notes"}`;
+    setError("");
     try {
-      await fetch(`${API_BASE}/participants/teams/${teamId}/status`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      const response = await fetch(
+        `${API_BASE}/participants/${activeEvent.id}/${path}`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${localStorage.getItem(STORAGE_KEYS.authToken)}`,
+          },
+          body: JSON.stringify({
+            [isMember ? "checkInStatus" : "status"]: changes.status,
+            internalNotes: changes.notes,
+          }),
         },
-        body: JSON.stringify({ status: newStatus }),
-      });
-    } catch (err) {
-      console.warn("Failed to update team status on backend:", err.message);
-    }
-  };
-
-  const handleUpdateMemberStatus = async (teamId, memberId, newStatus) => {
-    setTeams((prev) =>
-      prev.map((t) => {
-        if (t.id === teamId) {
-          const updatedMembers = t.members.map((m) =>
-            m.id === memberId ? { ...m, status: newStatus } : m,
-          );
-          return { ...t, members: updatedMembers };
-        }
-        return t;
-      }),
-    );
-    setSelectedMember((prev) =>
-      prev && prev.id === memberId ? { ...prev, status: newStatus } : prev,
-    );
-
-    const token = localStorage.getItem(STORAGE_KEYS.authToken);
-    try {
-      await fetch(`${API_BASE}/participants/${memberId}/status`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ checkInStatus: newStatus }),
-      });
-    } catch (err) {
-      console.warn("Failed to update status on backend:", err.message);
+      );
+      if (!response.ok)
+        throw new Error("Could not save changes. Please try again.");
+      const updateTeam = (team) => {
+        if (!team) return team;
+        if (!isMember)
+          return team.id === teamId ? { ...team, ...changes } : team;
+        return {
+          ...team,
+          ...(team.standalone && team.id === memberId ? changes : {}),
+          members: team.members.map((m) =>
+            m.id === memberId ? { ...m, ...changes } : m,
+          ),
+        };
+      };
+      setTeams((prev) => prev.map(updateTeam));
+      setSelectedTeam(updateTeam);
+      if (isMember)
+        setSelectedMember((prev) =>
+          prev?.id === memberId ? { ...prev, ...changes } : prev,
+        );
+      return true;
+    } catch {
+      setError("Could not save changes. Please try again.");
+      return false;
     }
   };
 
   const handleCreateParticipant = async (data) => {
-    if (data.mode === "newTeam") {
-      const validMembers = (data.teamMembers || [])
-        .filter((m) => m.name && m.name.trim())
-        .map((m, index) => ({
-          name: m.name.trim(),
-          email: m.email.trim() || `participant${index + 1}@convene.test`,
-          phone: m.phone.trim() || "N/A",
-          role: index === 0 ? "Leader" : "Member",
-          initials: m.name.trim().substring(0, 2).toUpperCase(),
-        }));
-
-      const leaderInfo = validMembers[0] || {
-        name: data.leaderName || "Team Lead",
-        email: data.leaderEmail || "lead@convene.test",
-        phone: data.leaderPhone || "N/A",
-        initials: (data.leaderName || "TL").substring(0, 2).toUpperCase(),
-      };
-
-      const newTeamObj = {
-        id: `t-${Date.now()}`,
-        team: `TEAM-${teams.length + 101}`,
-        teamName: data.teamName,
-        college: data.college,
-        status: "Unconfirmed",
-        leader: leaderInfo,
-        members: validMembers,
-        notes: "Manually registered whole team.",
-      };
-      setTeams((prev) => [newTeamObj, ...prev]);
-    }
-
-    setCreateModalOpen(false);
-
-    const token = localStorage.getItem(STORAGE_KEYS.authToken);
-    const eventId = activeEvent?.id;
-    if (eventId) {
-      try {
-        const res = await fetch(
-          `${API_BASE}/participants/${eventId}/register`,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            },
-            body: JSON.stringify(data),
-          },
-        );
-        if (res.ok) await loadEventTeams();
-      } catch (err) {
-        console.warn("Failed to persist registration to backend:", err.message);
-      }
-    }
-  };
-
-  const handleSaveNotes = async (type, teamId, memberId, noteText) => {
-    const token = localStorage.getItem(STORAGE_KEYS.authToken);
-
-    if (type === "member" && memberId) {
-      setTeams((prev) =>
-        prev.map((t) => {
-          if (t.id === teamId) {
-            const updatedMembers = t.members.map((m) =>
-              m.id === memberId ? { ...m, notes: noteText } : m,
-            );
-            return { ...t, members: updatedMembers };
-          }
-          return t;
-        }),
-      );
-      setSelectedMember((prev) =>
-        prev && prev.id === memberId ? { ...prev, notes: noteText } : prev,
-      );
-
-      try {
-        await fetch(`${API_BASE}/participants/${memberId}/status`, {
-          method: "PATCH",
+    setError("");
+    try {
+      const res = await fetch(
+        `${API_BASE}/participants/${activeEvent.id}/register`,
+        {
+          method: "POST",
           headers: {
             "Content-Type": "application/json",
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            Authorization: `Bearer ${localStorage.getItem(STORAGE_KEYS.authToken)}`,
           },
-          body: JSON.stringify({
-            checkInStatus: selectedMember?.status || "Confirmed",
-            internalNotes: noteText,
-          }),
-        });
-      } catch (err) {
-        console.warn("Failed to update participant notes:", err.message);
-      }
-    } else {
-      setTeams((prev) =>
-        prev.map((t) => (t.id === teamId ? { ...t, notes: noteText } : t)),
+          body: JSON.stringify(data),
+        },
       );
-      setSelectedTeam((prev) =>
-        prev && prev.id === teamId ? { ...prev, notes: noteText } : prev,
+      if (!res.ok) throw new Error("Registration failed.");
+      setCreateModalOpen(false);
+      await loadEventTeams();
+    } catch {
+      setError(
+        "Could not register the participant. Check the details and try again.",
       );
-
-      try {
-        await fetch(`${API_BASE}/participants/teams/${teamId}/notes`, {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify({ internalNotes: noteText }),
-        });
-      } catch (err) {
-        console.warn("Failed to update team notes:", err.message);
-      }
     }
   };
 
@@ -490,6 +374,11 @@ export function ParticipantsPage() {
         </div>
       </div>
 
+      {error && !selectedTeam && (
+        <p role="alert" className="text-token-error">
+          {error}
+        </p>
+      )}
       {/* Overview Banner */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3.5">
         <button
@@ -585,7 +474,7 @@ export function ParticipantsPage() {
           <Search size={16} strokeWidth={2} className="text-token-muted" />
           <input
             type="text"
-            placeholder="Search teams, leaders, colleges..."
+            placeholder="Search people, teams or colleges"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             className="w-full bg-transparent outline-none type-xs weight-medium text-token-primary placeholder:text-token-muted"
@@ -640,7 +529,7 @@ export function ParticipantsPage() {
           />
         </div>
       ) : (
-        <div className="space-y-6">
+        <div className="space-y-4">
           {filteredTeams.map((team, index) => (
             <div
               key={team.id}
@@ -673,7 +562,9 @@ export function ParticipantsPage() {
                     onClick={(e) => {
                       e.stopPropagation();
                       setSelectedTeam(team);
-                      setSelectedMember(null);
+                      setSelectedMember(
+                        team.standalone ? team.members[0] : null,
+                      );
                     }}
                     className="h-8 px-3.5 type-xs weight-bold rounded-full min-h-0 text-token-accent accent-surface-token border-token-accent/20 hover:bg-token-accent hover:text-token-inverse cursor-pointer"
                   >
@@ -682,7 +573,7 @@ export function ParticipantsPage() {
                 </div>
               </div>
 
-              <div className="hidden sm:grid grid-cols-[200px_1fr_130px_150px_130px_80px] items-center gap-3 bg-token-header px-6 py-2 type-10 weight-bold uppercase tracking-wider text-token-muted">
+              <div className="hidden xl:grid grid-cols-[1fr_1.85fr_120px_1.25fr_115px_80px] items-center gap-3 bg-token-header px-6 py-2 type-10 weight-bold uppercase tracking-wider text-token-muted">
                 <span>Participant</span>
                 <span>Email</span>
                 <span>Phone</span>
@@ -693,7 +584,7 @@ export function ParticipantsPage() {
 
               <div>
                 {team.members.map((member) => {
-                  const isLeader = member.role === "Leader";
+                  const isLeader = member.role === "Team Lead";
 
                   return (
                     <div
@@ -702,28 +593,28 @@ export function ParticipantsPage() {
                         setSelectedTeam(team);
                         setSelectedMember(member);
                       }}
-                      className="group grid grid-cols-1 sm:grid-cols-[200px_1fr_130px_150px_130px_80px] items-center gap-3 px-6 py-3 type-xs transition-colors hover-surface-token cursor-pointer"
+                      className="group grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[1fr_1.85fr_120px_1.25fr_115px_80px] items-center gap-3 px-6 py-3 type-xs transition-colors hover-surface-token cursor-pointer"
                     >
                       <div className="flex items-center min-w-0">
-                        <p className="weight-bold text-token-primary truncate">
+                        <p className="weight-bold text-token-primary [overflow-wrap:anywhere]">
                           {member.name}
                         </p>
                       </div>
 
-                      <div className="min-w-0 truncate">
-                        <span className="weight-medium text-token-secondary truncate">
+                      <div className="min-w-0">
+                        <span className="weight-medium text-token-secondary [overflow-wrap:anywhere]">
                           {member.email}
                         </span>
                       </div>
 
-                      <div className="min-w-0 shrink-0">
+                      <div className="min-w-0 [overflow-wrap:anywhere]">
                         <span className="weight-medium text-token-secondary">
                           {member.phone}
                         </span>
                       </div>
 
-                      <div className="min-w-0 truncate">
-                        <span className="weight-semibold text-token-primary truncate">
+                      <div className="min-w-0">
+                        <span className="weight-semibold text-token-primary [overflow-wrap:anywhere]">
                           {member.college || team.college || "Convene Campus"}
                         </span>
                       </div>
@@ -752,16 +643,29 @@ export function ParticipantsPage() {
         team={selectedTeam}
         member={selectedMember}
         onClose={handleCloseDrawer}
-        isLead={isLead && !eventIsComplete}
-        onUpdateTeamStatus={handleUpdateTeamStatus}
-        onUpdateMemberStatus={handleUpdateMemberStatus}
-        onSaveNotes={handleSaveNotes}
+        isLead={
+          isLead &&
+          !eventIsComplete &&
+          (!selectedMember || Boolean(selectedMember.id))
+        }
+        error={error}
+        onUpdateTeamStatus={(id, status) => saveRecord(id, null, { status })}
+        onUpdateMemberStatus={(teamId, id, status) =>
+          saveRecord(teamId, id, { status })
+        }
+        onSaveNotes={(_, teamId, id, notes) =>
+          saveRecord(teamId, id, { notes })
+        }
       />
       <CreateParticipantModal
         open={createModalOpen}
-        onClose={() => setCreateModalOpen(false)}
+        onClose={() => {
+          setCreateModalOpen(false);
+          setError("");
+        }}
+        error={error}
         onSubmit={handleCreateParticipant}
-        teams={teams}
+        teams={teams.filter((team) => !team.standalone)}
       />
       <ImportModal
         open={importOpen}

@@ -1,7 +1,7 @@
 // Purpose: utils implements this source module.
 import { clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { STORAGE_KEYS } from "@/constants/storage";
+import { STORAGE_KEYS } from "../constants/storage.js";
 
 // Merges conditional class names and resolves Tailwind conflicts.
 export function cn(...inputs) {
@@ -43,7 +43,8 @@ export function formatDisplayTime(date) {
   const use24Hour =
     typeof window !== "undefined" &&
     window.localStorage.getItem(STORAGE_KEYS.timeFormat) === "24h";
-  return date.toLocaleTimeString([], {
+  return date.toLocaleTimeString("en-IN", {
+    timeZone: "Asia/Kolkata",
     hour: "2-digit",
     minute: "2-digit",
     hour12: !use24Hour,
@@ -52,7 +53,7 @@ export function formatDisplayTime(date) {
 
 // Formats a persisted time string using the user's saved clock preference.
 export function formatDisplayTimeString(inputStr) {
-  const parsed = parseTimeString(inputStr);
+  const parsed = localDateTime(localDateInput(), inputStr);
   if (!parsed) return inputStr || "";
   return formatDisplayTime(parsed);
 }
@@ -73,6 +74,7 @@ export function parseTimeString(timeStr, baseDate = new Date()) {
   if (match12) {
     hours = parseInt(match12[1], 10);
     minutes = parseInt(match12[2], 10);
+    if (hours < 1 || hours > 12 || minutes > 59) return null;
     const ampm = match12[3].replace(/\./g, "").toUpperCase();
     if (ampm === "PM" && hours < 12) hours += 12;
     if (ampm === "AM" && hours === 12) hours = 0;
@@ -82,14 +84,15 @@ export function parseTimeString(timeStr, baseDate = new Date()) {
     if (match24) {
       hours = parseInt(match24[1], 10);
       minutes = parseInt(match24[2], 10);
+      if (hours > 23 || minutes > 59) return null;
     } else {
       return null;
     }
   }
 
-  const result = new Date(baseDate);
-  result.setHours(hours, minutes, 0, 0);
-  return result;
+  const day = localDateInput(baseDate);
+  const clock = [hours, minutes].map((v) => String(v).padStart(2, "0")).join(":");
+  return new Date(`${day}T${clock}:00+05:30`);
 }
 
 // Returns a valid Date copy or null for an invalid input.
@@ -99,30 +102,33 @@ function validDate(value) {
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
-// Builds an event Date from separate date and time fields.
-function eventDateTime(event, dateKey, timeKey) {
-  const dateValue = event?.[dateKey];
-  const timeValue = event?.[timeKey];
-  if (!dateValue || !timeValue) return null;
-  const datePart = String(dateValue).slice(0, 10);
-  const timePart = String(timeValue).trim();
-  const parsed = new Date(`${datePart}T${timePart}`);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
+// Date-only values are event calendar days, not midnight UTC instants.
+export function localDateTime(day, clock) {
+  if (!day || !clock) return null;
+  const date = validDate(`${String(day).slice(0, 10)}T00:00:00+05:30`);
+  return date && parseTimeString(clock, date);
 }
 
-/**
- * Resolve a stage's display status from persisted status and its canonical timestamps.
- * Manual completion is preserved; stale Upcoming/LIVE labels are corrected from endAt.
- */
+export function localDateInput(date = new Date()) {
+  return date.toLocaleDateString("sv-SE", { timeZone: "Asia/Kolkata" });
+}
+
+export function indiaClock(date) {
+  return date.toLocaleTimeString("en-GB", {
+    timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit",
+  });
+}
+
+// A future timestamp takes precedence over stale seed and template labels.
 export function getStageStatus(stage, now = new Date()) {
   const persisted = String(stage?.status || "Upcoming").toLowerCase();
-  if (persisted === "completed") return "Completed";
 
   const start = validDate(stage?.startAt);
   const end = validDate(stage?.endAt);
+  if (start && now < start) return "Upcoming";
+  if (persisted === "completed") return "Completed";
   if (end && now >= end) return "Completed";
   if (start && now >= start && (!end || now < end)) return "LIVE";
-  if (start && now < start) return "Upcoming";
 
   // Legacy/local stages may only have a timeWindow.
   if (stage?.timeWindow) {
@@ -146,8 +152,52 @@ export function isEventComplete(event, now = new Date()) {
   const stages = event.stages || [];
   if (stages.length > 0)
     return stages.every((stage) => getStageStatus(stage, now) === "Completed");
-  const eventEnd = eventDateTime(event, "endDate", "endTime");
+  const eventEnd = localDateTime(event.endDate, event.endTime);
   return Boolean(eventEnd && now >= eventEnd);
+}
+
+// Derive the dashboard and Run of Show from one chronological timeline.
+export function eventTimeline(event, now = new Date()) {
+  const stages = (event?.stages || [])
+    .map((stage) => ({ ...stage, status: getStageStatus(stage, now) }))
+    .sort((a, b) => new Date(a.startAt) - new Date(b.startAt));
+  const liveStageIndex = stages.findIndex((s) => s.status === "LIVE");
+  const liveStage = stages[liveStageIndex];
+  const upcomingStage = stages.find((s) => s.status === "Upcoming");
+  const completedCount = stages.filter((s) => s.status === "Completed").length;
+  const complete = stages.length
+    ? completedCount === stages.length
+    : isEventComplete(event, now);
+  const start = localDateTime(event?.startDate, event?.startTime);
+  const target = validDate(upcomingStage?.startAt) || (!stages.length && start);
+  const secondsRemaining = target
+    ? Math.max(0, Math.ceil((target - now) / 1000))
+    : 0;
+  const upcoming =
+    !liveStage &&
+    !complete &&
+    completedCount === 0 &&
+    (upcomingStage != null || secondsRemaining > 0);
+  // Each stage carries equal weight across all dates, including overnight gaps.
+  const from = validDate(liveStage?.startAt);
+  const until = validDate(liveStage?.endAt);
+  const fraction = from && until && until > from
+    ? Math.max(0, Math.min(1, (now - from) / (until - from)))
+    : 0;
+  const progressPercent = complete ? 100 : stages.length
+    ? Math.min(99, Math.round(100 * (completedCount + fraction) / stages.length))
+    : 0;
+  return {
+    progressPercent,
+    stages,
+    liveStage,
+    liveStageIndex,
+    upcomingStage,
+    completedCount,
+    complete,
+    upcoming,
+    secondsRemaining,
+  };
 }
 
 /**
@@ -156,9 +206,9 @@ export function isEventComplete(event, now = new Date()) {
 export function addHoursToTimeString(timeStr, hoursToAdd = 1) {
   const d = parseTimeString(timeStr);
   if (!d) return timeStr;
-  d.setHours(d.getHours() + hoursToAdd);
-  let hours = d.getHours();
-  const minutes = String(d.getMinutes()).padStart(2, "0");
+  const shifted = new Date(d.getTime() + hoursToAdd * 3600000);
+  const [hour, minutes] = indiaClock(shifted).split(":");
+  let hours = Number(hour);
   const ampm = hours >= 12 ? "PM" : "AM";
   hours = hours % 12 || 12;
   return `${String(hours).padStart(2, "0")}:${minutes} ${ampm}`;

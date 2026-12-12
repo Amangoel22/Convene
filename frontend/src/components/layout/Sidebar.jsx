@@ -169,10 +169,10 @@ export function Sidebar({ mobileOpen = false, onClose }) {
               />
               <div className="min-w-0">
                 <p className="truncate type-xs weight-bold text-token-primary">
-                  {currentUser?.name || (isLead ? "Aman Goel" : "Team Member")}
+                  {currentUser?.name || (isLead ? "Aman Goel" : "Member")}
                 </p>
                 <p className="truncate type-10 weight-medium text-token-muted">
-                  {isLead ? "Lead Organizer" : "Team Member"}
+                  {isLead ? "Organizer" : "Member"}
                 </p>
               </div>
             </div>

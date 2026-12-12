@@ -26,11 +26,10 @@ import { PageTitle } from "@/components/ui/PageTitle";
 import {
   cn,
   formatDisplayTime,
-  formatTimeString,
-  getStageStatus,
-  isEventComplete,
-  parseTimeString,
-  addHoursToTimeString,
+  eventTimeline,
+  localDateTime,
+  localDateInput,
+  indiaClock,
 } from "@/lib/utils";
 import { STORAGE_KEYS } from "@/constants/storage";
 
@@ -71,14 +70,14 @@ function formatStageSchedule(stage) {
   if (!start || Number.isNaN(start.getTime()))
     return stage.timeWindow || "Schedule not set";
 
-  const dateOptions = { day: "numeric", month: "short", year: "numeric" };
+  const dateOptions = { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" };
   const startDate = start.toLocaleDateString("en-IN", dateOptions);
   const endDate =
     end && !Number.isNaN(end.getTime())
       ? end.toLocaleDateString("en-IN", dateOptions)
       : startDate;
   const dateRange =
-    end && start.toDateString() !== end.toDateString()
+    end && startDate !== endDate
       ? `${startDate} – ${endDate}`
       : startDate;
   const startTime = formatDisplayTime(start);
@@ -129,6 +128,7 @@ function StageDrawer({ stage, onClose, onUpdateStatus }) {
   return (
     <AnimatePresence>
       <motion.div
+        data-drawer-backdrop=""
         className="fixed inset-0 z-40 bg-token-black/20 backdrop-blur-[2px]"
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
@@ -256,105 +256,57 @@ function StageDrawer({ stage, onClose, onUpdateStatus }) {
 
 // Renders the form for creating or editing a timeline stage.
 function StageModal({ open, onClose, stage, onSave, lastStage }) {
-  const stageId = stage?.id;
-  const stageTitle = stage?.title;
-  const stageLocation = stage?.location;
-  const stageStartAt = stage?.startAt;
-  const stageEndAt = stage?.endAt;
-  const stageTimeWindow = stage?.timeWindow;
-  const lastStageId = lastStage?.id;
-  const lastStageTimeWindow = lastStage?.timeWindow;
-  const [title, setTitle] = useState(stage ? stage.title : "");
-  const [startTime, setStartTime] = useState("09:00");
-  const [endTime, setEndTime] = useState("10:00");
-  const [location, setLocation] = useState(stage ? stage.location : "");
+  const eventDate = useAppStore((state) => state.activeEvent?.startDate);
+  const [title, setTitle] = useState("");
+  const [location, setLocation] = useState("");
+  const [startTime, setStartTime] = useState("");
+  const [endTime, setEndTime] = useState("");
+  const [startDay, setStartDay] = useState("");
+  const [endDay, setEndDay] = useState("");
   const [validationError, setValidationError] = useState("");
-
-  // Helper to format 24h or manual time string (e.g. 09:00, 2:30 pm) into 12h format (e.g. 02:30 PM)
-  const format12h = (tStr) => {
-    if (!tStr) return "";
-    return formatTimeString(tStr);
-  };
-
-  // Convert 12h time string (e.g. "11:00 AM") to 24h format "11:00" for <input type="time" />
-  const to24h = (tStr) => {
-    const d = parseTimeString(tStr);
-    if (!d) return "09:00";
-    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  };
-
-  const toInputTime = (dateValue) => {
-    const date = new Date(dateValue);
-    if (Number.isNaN(date.getTime())) return null;
-    return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
-  };
-
-  // Sync state if editing target stage changes or opening for new stage
+  const [saving, setSaving] = useState(false);
+  const previousEnd = lastStage?.endAt;
   useEffect(() => {
-    if (!open) return;
+    if (!open || !eventDate) return;
     setValidationError("");
+    const start =
+      stage?.startAt || previousEnd
+        ? new Date(stage?.startAt || previousEnd)
+        : localDateTime(eventDate, "09:00");
+    const end = stage?.endAt
+      ? new Date(stage.endAt)
+      : new Date(start.getTime() + 3600000);
+    setTitle(stage?.title || "");
+    setLocation(stage?.location || "");
+    setStartDay(localDateInput(start));
+    setEndDay(localDateInput(end));
+    setStartTime(indiaClock(start));
+    setEndTime(indiaClock(end));
+  }, [open, eventDate, stage, previousEnd]);
 
-    if (stageId) {
-      setTitle(stageTitle || "");
-      setLocation(stageLocation || "");
-      const persistedStartTime = stageStartAt && toInputTime(stageStartAt);
-      const persistedEndTime = stageEndAt && toInputTime(stageEndAt);
-      if (persistedStartTime && persistedEndTime) {
-        setStartTime(persistedStartTime);
-        setEndTime(persistedEndTime);
-      } else if (stageTimeWindow) {
-        const parts = stageTimeWindow.split(/[–—-]/);
-        setStartTime(to24h(parts[0]?.trim()));
-        setEndTime(to24h(parts[1]?.trim()));
-      }
-    } else {
-      // Adding new stage: clear title and location, auto-chain time from previous stage
-      setTitle("");
-      setLocation("");
-      if (lastStageTimeWindow) {
-        const parts = lastStageTimeWindow.split(/[–—-]/);
-        const lastEnd12h = parts[1]?.trim() || "10:00 AM";
-        const nextStart24h = to24h(lastEnd12h);
-        const nextEnd12h = addHoursToTimeString(lastEnd12h, 1);
-        const nextEnd24h = to24h(nextEnd12h);
-        setStartTime(nextStart24h);
-        setEndTime(nextEnd24h);
-      } else {
-        setStartTime("09:00");
-        setEndTime("10:00");
-      }
-    }
-  }, [
-    lastStageId,
-    lastStageTimeWindow,
-    open,
-    stageEndAt,
-    stageId,
-    stageLocation,
-    stageStartAt,
-    stageTimeWindow,
-    stageTitle,
-  ]);
-
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!title.trim() || !startTime || !endTime) {
-      setValidationError("Stage title, start time, and end time are required.");
+    const start = localDateTime(startDay, startTime);
+    const end = localDateTime(endDay, endTime);
+    if (!title.trim() || !start || !end || end <= start) {
+      setValidationError("Enter a title, a start time and a later end time.");
       return;
     }
-    setValidationError("");
-
-    const formattedWindow = `${format12h(startTime)} – ${format12h(endTime)}`;
-
-    onSave({
-      id: stage ? stage.id : `stg-${Date.now()}`,
-      order: stage ? stage.order : 99,
-      title: title.trim(),
-      timeWindow: formattedWindow,
-      location: location.trim() || "",
-      status: stage ? stage.status : "Upcoming",
-    });
-    onClose();
+    setSaving(true);
+    try {
+      await onSave({
+        id: stage?.id,
+        title: title.trim(),
+        startAt: start.toISOString(),
+        endAt: end.toISOString(),
+        location: location.trim(),
+      });
+      onClose();
+    } catch (error) {
+      setValidationError(error.message);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -382,9 +334,18 @@ function StageModal({ open, onClose, stage, onSave, lastStage }) {
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="type-xs weight-semibold text-token-muted">
-              Start Time
+              Start date and time
             </label>
             <input
+              type="date"
+              aria-label="Start date"
+              required
+              value={startDay}
+              onChange={(e) => setStartDay(e.target.value)}
+              className="mt-1 h-9 w-full rounded-full field-token border border-token px-3 type-xs text-token-primary"
+            />
+            <input
+              aria-label="Start time"
               type="time"
               required
               value={startTime}
@@ -395,9 +356,18 @@ function StageModal({ open, onClose, stage, onSave, lastStage }) {
 
           <div>
             <label className="type-xs weight-semibold text-token-muted">
-              End Time
+              End date and time
             </label>
             <input
+              type="date"
+              aria-label="End date"
+              required
+              value={endDay}
+              onChange={(e) => setEndDay(e.target.value)}
+              className="mt-1 h-9 w-full rounded-full field-token border border-token px-3 type-xs text-token-primary"
+            />
+            <input
+              aria-label="End time"
               type="time"
               required
               value={endTime}
@@ -438,6 +408,7 @@ function StageModal({ open, onClose, stage, onSave, lastStage }) {
           </GlassButton>
           <GlassButton
             type="submit"
+            disabled={saving}
             variant="primary"
             icon={<Check size={15} />}
             className="h-9 type-xs rounded-full"
@@ -454,27 +425,21 @@ function StageModal({ open, onClose, stage, onSave, lastStage }) {
 export function RunOfShowPage() {
   const eventsHydrated = useAppStore((state) => state.eventsHydrated);
   const activeEvent = useAppStore((state) => state.activeEvent);
-  const updateActiveEventStages = useAppStore(
-    (state) => state.updateActiveEventStages,
-  );
-  const updateStageDetails = useAppStore((state) => state.updateStageDetails);
-  const addStageToActiveEvent = useAppStore(
-    (state) => state.addStageToActiveEvent,
-  );
+  const saveStage = useAppStore((state) => state.saveStage);
+  const [saveError, setSaveError] = useState("");
   const role = useAppStore((state) => state.role);
   const isLead = role === "lead";
 
-  const rawStages = useMemo(
-    () => activeEvent?.stages ?? [],
-    [activeEvent?.stages],
-  );
   const timelineLoading = !eventsHydrated;
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All Statuses");
   const [selectedStage, setSelectedStage] = useState(null);
   const [now, setNow] = useState(new Date());
 
-  const eventIsComplete = isEventComplete(activeEvent, now);
+  const { stages, complete: eventIsComplete } = useMemo(
+    () => eventTimeline(activeEvent, now),
+    [activeEvent, now],
+  );
 
   // Tick every second to evaluate live time window
   useEffect(() => {
@@ -485,14 +450,6 @@ export function RunOfShowPage() {
   // Edit / Create Stage Modal State
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [editingStage, setEditingStage] = useState(null);
-
-  // Evaluate stages dynamically based on current time window, preserving manual overrides
-  const stages = useMemo(() => {
-    return rawStages.map((s) => ({
-      ...s,
-      status: eventIsComplete ? "Completed" : getStageStatus(s, now),
-    }));
-  }, [eventIsComplete, rawStages, now]);
 
   const filteredStages = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -509,104 +466,48 @@ export function RunOfShowPage() {
     });
   }, [search, statusFilter, stages]);
 
-  const handleUpdateStatus = async (stageId, newStatus) => {
-    const stage = stages.find((item) => item.id === stageId);
-    updateActiveEventStages(stageId, newStatus);
-    setSelectedStage((prev) => (prev ? { ...prev, status: newStatus } : null));
-
-    const token = localStorage.getItem(STORAGE_KEYS.authToken);
-    if (token && stageId && !stageId.startsWith("stg-")) {
-      try {
-        await fetch(`${API_BASE}/stages/${stageId}`, {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            title: stage?.title,
-            timeWindow: stage?.timeWindow,
-            location: stage?.location,
-            status: newStatus,
-          }),
-        });
-      } catch (err) {
-        console.warn("Backend status sync warning:", err.message);
-      }
-    }
+  const handleSaveStage = async ({ id, ...data }) => {
+    const response = await fetch(
+      id
+        ? `${API_BASE}/stages/${id}`
+        : `${API_BASE}/events/${activeEvent.id}/stages`,
+      {
+        method: id ? "PATCH" : "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${localStorage.getItem(STORAGE_KEYS.authToken)}`,
+        },
+        body: JSON.stringify(data),
+      },
+    );
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || result.stage?.eventId !== activeEvent.id)
+      throw new Error(
+        result.error || "Could not save the stage. Please try again.",
+      );
+    saveStage(result.stage);
+    setSaveError("");
   };
 
-  const handleSaveStage = async (stageData) => {
-    const token = localStorage.getItem(STORAGE_KEYS.authToken);
-
-    if (editingStage) {
-      updateStageDetails(stageData.id, stageData);
-      if (token && stageData.id && !stageData.id.startsWith("stg-")) {
-        try {
-          await fetch(`${API_BASE}/stages/${stageData.id}`, {
-            method: "PATCH",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({
-              title: stageData.title,
-              timeWindow: stageData.timeWindow,
-              location: stageData.location,
-            }),
-          });
-        } catch (err) {
-          console.warn("Backend stage update warning:", err.message);
-        }
-      }
-    } else {
-      let createdStage = {
-        ...stageData,
-        order: stages.length + 1,
-      };
-
-      if (token && activeEvent?.id) {
-        try {
-          const res = await fetch(
-            `${API_BASE}/events/${activeEvent.id}/stages`,
-            {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${token}`,
-              },
-              body: JSON.stringify({
-                title: stageData.title,
-                timeWindow: stageData.timeWindow,
-                location: stageData.location,
-                stageOrder: stages.length + 1,
-              }),
-            },
-          );
-          if (res.ok) {
-            const data = await res.json();
-            if (data.stage) {
-              createdStage = {
-                ...createdStage,
-                id: data.stage.id,
-                order: data.stage.stageOrder,
-              };
-            }
-          }
-        } catch (err) {
-          console.warn("Backend stage create warning:", err.message);
-        }
-      }
-
-      addStageToActiveEvent(createdStage);
+  const handleUpdateStatus = async (stageId, status) => {
+    const stage = stages.find((item) => item.id === stageId);
+    if (!stage) return;
+    try {
+      const { title, startAt, endAt } = stage;
+      await handleSaveStage({ id: stageId, title, startAt, endAt, status });
+      setSelectedStage(null);
+    } catch (error) {
+      setSaveError(error.message);
     }
-
-    setEditModalOpen(false);
-    setEditingStage(null);
   };
 
   return (
     <div className="space-y-8 w-full max-w-[1360px] mx-auto pb-16 pt-1">
+      {saveError && (
+        <p role="alert" className="text-token-error">
+          {saveError}
+        </p>
+      )}
       {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
@@ -616,13 +517,9 @@ export function RunOfShowPage() {
           </p>
           <p className="mt-1 type-xs weight-semibold text-token-muted">
             {(() => {
-              const startDate = activeEvent?.startDate
-                ? new Date(activeEvent.startDate)
-                : null;
-              const endDate = activeEvent?.endDate
-                ? new Date(activeEvent.endDate)
-                : null;
-              const dateOptions = {
+              const startDate = localDateTime(activeEvent?.startDate, "00:00");
+              const endDate = localDateTime(activeEvent?.endDate, "00:00");
+              const dateOptions = { timeZone: "Asia/Kolkata",
                 day: "numeric",
                 month: "short",
                 year: "numeric",
@@ -636,7 +533,7 @@ export function RunOfShowPage() {
               const dateRange =
                 startDate &&
                 endDate &&
-                startDate.toDateString() !== endDate.toDateString()
+                startLabel !== endLabel
                   ? `${startLabel} – ${endLabel}`
                   : startLabel;
               return dateRange;
@@ -732,9 +629,12 @@ export function RunOfShowPage() {
         />
       ) : (
         <div className="relative space-y-4 md:before:absolute md:before:bottom-8 md:before:left-[2.75rem] md:before:top-8 md:before:w-px md:before:bg-token-success/20">
-          {filteredStages.map((stg, idx) => {
+          {filteredStages.map((stg) => {
             const isLive = stg.status === "LIVE";
-            const displayIndex = String(stg.order || idx + 1).padStart(2, "0");
+            const displayIndex = String(stages.indexOf(stg) + 1).padStart(
+              2,
+              "0",
+            );
 
             return (
               <div

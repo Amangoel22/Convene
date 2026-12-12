@@ -1,3 +1,4 @@
+import { notify } from "@/lib/notify";
 // Purpose: TeamsPage implements this source module.
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -45,7 +46,7 @@ function formatTeam(team) {
     members.find((member) => member.role === "co-leader") ||
     members[0];
   const leadUser = leadMember?.user;
-  const leadName = leadUser?.name || leadMember?.name || "Unassigned";
+  const leadName = leadMember?.name || leadUser?.name || "Unassigned";
   const leadRole = (leadMember?.role || "member")
     .replace("-", " ")
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
@@ -63,12 +64,12 @@ function formatTeam(team) {
         .slice(0, 2)
         .toUpperCase(),
       email: leadUser?.email || "",
-      phone: leadUser?.phone || leadMember?.phone || "",
+      phone: leadMember?.phone || leadUser?.phone || "",
       avatar: leadUser?.avatarUrl,
     },
     members: members.map((member) => {
       const user = member.user;
-      const name = user?.name || member.name;
+      const name = member.name || user?.name;
       return {
         ...member,
         name,
@@ -81,7 +82,7 @@ function formatTeam(team) {
           .slice(0, 2)
           .toUpperCase(),
         email: user?.email || "",
-        phone: user?.phone || member.phone || "",
+        phone: member.phone || user?.phone || "",
         avatar: user?.avatarUrl,
       };
     }),
@@ -149,6 +150,7 @@ function TeamDrawer({
   return (
     <AnimatePresence>
       <motion.div
+        data-drawer-backdrop=""
         className="fixed inset-0 z-40 bg-token-black/20 backdrop-blur-[2px]"
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
@@ -237,7 +239,7 @@ function TeamDrawer({
               {team.members.map((member) => (
                 <div
                   key={member.id || `${member.name}-${member.phone}`}
-                  className="flex items-center justify-between rounded-2xl surface-token border border-subtle-token p-3.5 type-xs transition-colors hover:field-token"
+                  className="flex flex-wrap gap-2 items-center justify-between rounded-2xl surface-token border border-subtle-token p-3 type-xs transition-colors hover:field-token"
                 >
                   <div className="flex items-center gap-3.5 min-w-0">
                     <UserAvatar
@@ -250,10 +252,18 @@ function TeamDrawer({
                         {member.name}
                       </p>
                       <p className="type-xs weight-medium text-token-muted truncate">
-                        {member.role} ·{" "}
-                        {member.accessLevel === "lead"
-                          ? "Lead Organizer"
-                          : "Member"}
+                        {member.userId ? "Joined" : "Invite pending"} ·{" "}
+                        <span
+                          className={
+                            member.accessLevel === "lead"
+                              ? "text-token-accent weight-bold"
+                              : "text-token-secondary"
+                          }
+                        >
+                          {member.accessLevel === "lead"
+                            ? "Organizer"
+                            : "Member"}
+                        </span>
                       </p>
                     </div>
                   </div>
@@ -272,17 +282,19 @@ function TeamDrawer({
                       >
                         Edit
                       </button>
-                      <button
-                        type="button"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onViewKey(member);
-                        }}
-                        className="ml-2 type-xs weight-bold text-token-accent"
-                      >
-                        <KeyRound size={13} className="mr-1 inline-block" />
-                        View Key
-                      </button>
+                      {!member.userId && (
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onViewKey(member);
+                          }}
+                          className="ml-2 type-xs weight-bold text-token-accent"
+                        >
+                          <KeyRound size={13} className="mr-1 inline-block" />
+                          View Key
+                        </button>
+                      )}{" "}
                       <button
                         type="button"
                         onClick={(event) => {
@@ -569,6 +581,23 @@ function InviteKeyModal({ member, onClose, onRegenerate }) {
           <p className="mt-2 font-mono type-2xl weight-extrabold tracking-[0.2em] text-token-accent-dark">
             {member.inviteKey || "Unavailable"}
           </p>
+          <GlassButton
+            disabled={!member.inviteKey}
+            className="mt-3 type-xs"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(member.inviteKey);
+                notify("Invite key copied");
+              } catch {
+                notify(
+                  "Clipboard unavailable. Select the key to copy it.",
+                  true,
+                );
+              }
+            }}
+          >
+            Copy key
+          </GlassButton>
         </div>
         <div className="flex justify-end gap-3">
           <GlassButton
@@ -721,7 +750,7 @@ function EditMemberModal({ member, teams, onClose, onSave }) {
                 className="h-10 w-full appearance-none rounded-full field-token pl-3 pr-8 type-xs outline-none"
               >
                 <option value="">Select access</option>
-                <option value="lead">Lead Organizer</option>
+                <option value="lead">Organizer</option>
                 <option value="member">Member</option>
               </select>
             </div>
@@ -781,6 +810,7 @@ function EditMemberModal({ member, teams, onClose, onSave }) {
 // Renders organizing teams and member management.
 export function TeamsPage() {
   const [teams, setTeams] = useState([]);
+  const [removing, setRemoving] = useState(null);
   const [search, setSearch] = useState("");
   const [leadFilter, setLeadFilter] = useState("All Leads");
   const [selectedTeam, setSelectedTeam] = useState(null);
@@ -823,9 +853,14 @@ export function TeamsPage() {
     return teams.filter((team) => {
       const matchesSearch =
         !query ||
-        team.name.toLowerCase().includes(query) ||
+        tea[(m.name, m.email, m.phone)]
+          .join(" ")
+          .toLowerCase()
+          .includes(query) ||
         team.lead.name.toLowerCase().includes(query) ||
-        team.members.some((m) => m.name.toLowerCase().includes(query));
+        team.members.some((m) =>
+          [m.name, m.email, m.phone].join(" ").toLowerCase().includes(query),
+        );
 
       const matchesLead =
         leadFilter === "All Leads" || team.lead.name === leadFilter;
@@ -903,13 +938,19 @@ export function TeamsPage() {
   };
 
   const handleRemoveMember = async (member) => {
-    if (!window.confirm(`Remove ${member.name} from this team?`)) return;
+    setRemoving(null);
     const token = localStorage.getItem(STORAGE_KEYS.authToken);
     const res = await fetch(
       `${API_BASE}/events/${activeEvent.id}/organizing-teams/${selectedTeam.id}/members/${member.id}`,
       { method: "DELETE", headers: { Authorization: `Bearer ${token}` } },
     );
+    if (!res.ok) {
+      const result = await res.json().catch(() => ({}));
+      notify(result.error || "Could not remove member.", true);
+      return;
+    }
     if (res.ok) {
+      notify("Member removed");
       const nextTeams = teams.map((team) =>
         team.id === selectedTeam.id
           ? formatTeam({
@@ -1159,7 +1200,7 @@ export function TeamsPage() {
         onClose={() => setSelectedTeam(null)}
         onEditMember={handleEditMember}
         onAddMember={handleAddMember}
-        onRemoveMember={handleRemoveMember}
+        onRemoveMember={setRemoving}
         onViewKey={setViewingMemberKey}
         isLead={isLead && !eventIsComplete}
       />
@@ -1187,6 +1228,25 @@ export function TeamsPage() {
         onClose={() => setCreateModalOpen(false)}
         onCreateTeam={handleCreateTeam}
       />
+      <GlassModal
+        open={Boolean(removing)}
+        onClose={() => setRemoving(null)}
+        title="Remove team member"
+      >
+        <p className="type-sm">
+          Remove {removing?.name} from {activeEvent?.name}? They will lose
+          organizing access for this event.
+        </p>
+        <div className="mt-5 flex justify-end gap-2">
+          <GlassButton onClick={() => setRemoving(null)}>Cancel</GlassButton>
+          <GlassButton
+            className="text-token-error"
+            onClick={() => handleRemoveMember(removing)}
+          >
+            Remove member
+          </GlassButton>
+        </div>
+      </GlassModal>
     </div>
   );
 }

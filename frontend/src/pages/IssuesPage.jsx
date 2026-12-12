@@ -1,3 +1,4 @@
+import { notify } from "@/lib/notify";
 // Purpose: IssuesPage implements this source module.
 import { useEffect, useState } from "react";
 import {
@@ -18,8 +19,26 @@ import { PageTitle } from "@/components/ui/PageTitle";
 import { getApiBase } from "@/lib/api";
 const API_BASE = getApiBase();
 
+const finished = (issue) => ["Closed", "Resolved"].includes(issue.status);
+const statusLabel = (status) =>
+  status === "Resolved" ? "Fixed" : status.replaceAll("_", " ");
+
+const severity = {
+  Critical: "bg-red-100 text-red-800",
+  High: "bg-orange-100 text-orange-800",
+  Medium: "bg-amber-100 text-amber-800",
+  Low: "bg-blue-100 text-blue-800",
+};
+const issueTime = new Intl.DateTimeFormat("en-IN", {
+  timeZone: "Asia/Kolkata",
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
 // Renders issue tracking for the active event.
 export function IssuesPage() {
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("All");
   const [issues, setIssues] = useState([]);
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [resolveModalOpen, setResolveModalOpen] = useState(false);
@@ -35,6 +54,7 @@ export function IssuesPage() {
   const [isResolving, setIsResolving] = useState(false);
   const token = useAppStore((state) => state.token);
   const activeEvent = useAppStore((state) => state.activeEvent);
+  const isOrganizer = useAppStore((state) => state.role === "lead");
   const eventIsComplete = isEventComplete(activeEvent, new Date());
 
   // Loads persisted issues for the active event.
@@ -48,19 +68,34 @@ export function IssuesPage() {
         if (!response.ok) throw new Error(payload.error);
         return payload;
       })
-      .then((payload) =>
-        setIssues(
-          (payload.issues || []).sort(
-            (a, b) =>
-              Number(a.status === "Resolved") - Number(b.status === "Resolved"),
-          ),
-        ),
-      )
+      .then((payload) => setIssues(payload.issues || []))
       .catch((loadError) => setError(loadError.message));
   }, [activeEvent?.id, token]);
 
   // Resolution Feedback State (Mandatory)
   const [feedback, setFeedback] = useState("");
+  const priorities = Object.keys(severity);
+  const visibleIssues = issues
+    .filter(
+      (issue) =>
+        (filter === "All" || issue.status === filter) &&
+        [
+          issue.title,
+          issue.description,
+          issue.priority,
+          issue.reporterUser?.name,
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(query.trim().toLowerCase()),
+    )
+    .sort(
+      (a, b) =>
+        Number(finished(a)) - Number(finished(b)) ||
+        priorities.indexOf(a.priority) - priorities.indexOf(b.priority) ||
+        new Date(b.createdAt) - new Date(a.createdAt),
+    );
+
   // Opens read-only details for a resolved issue.
   const handleOpenView = (issue) => {
     setTargetIssue(issue);
@@ -94,6 +129,7 @@ export function IssuesPage() {
         setError(payload.error || "Failed to report issue.");
         return;
       }
+      notify("Issue reported");
       setIssues((previous) => {
         if (previous.some((item) => item.id === payload.issue.id)) {
           return previous;
@@ -111,45 +147,53 @@ export function IssuesPage() {
     }
   };
 
-  const handleOpenResolve = (iss) => {
+  const [outcome, setOutcome] = useState("Resolved");
+  const closing = outcome === "Closed";
+  const handleOpenResolve = (iss, status) => {
+    setError("");
+    setOutcome(status);
     setTargetIssue(iss);
     setFeedback("");
     setResolveModalOpen(true);
   };
 
-  const handleConfirmResolve = async (e) => {
-    e.preventDefault();
-    if (eventIsComplete || isResolving) return;
-    if (!feedback.trim() || !targetIssue) return;
-
+  const updateStatus = async (target, status, note = "") => {
+    if (
+      !isOrganizer ||
+      eventIsComplete ||
+      isResolving ||
+      !target ||
+      target.eventId !== activeEvent.id
+    )
+      return;
+    setError("");
     setIsResolving(true);
     try {
       const response = await fetch(
-        `${API_BASE}/events/${activeEvent.id}/issues/${targetIssue.id}/close`,
+        `${API_BASE}/events/${activeEvent.id}/issues/${target.id}/status`,
         {
           method: "PATCH",
           headers: {
             Authorization: `Bearer ${token}`,
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ feedback: feedback.trim() }),
+          body: JSON.stringify({ status, feedback: note.trim() }),
         },
       );
       const payload = await response.json();
       if (!response.ok) {
-        setError(payload.error || "Failed to close issue.");
+        setError(payload.error || "Failed to update issue.");
         return;
       }
+      notify("Issue marked " + statusLabel(status));
       setIssues((prev) =>
-        prev.map((issue) =>
-          issue.id === targetIssue.id ? payload.issue : issue,
-        ),
+        prev.map((issue) => (issue.id === target.id ? payload.issue : issue)),
       );
       setResolveModalOpen(false);
       setTargetIssue(null);
       setFeedback("");
     } catch (err) {
-      setError(err.message || "Failed to close issue.");
+      setError(err.message || "Failed to update issue.");
     } finally {
       setIsResolving(false);
     }
@@ -161,8 +205,7 @@ export function IssuesPage() {
         <div>
           <PageTitle>Operational Issues</PageTitle>
           <p className="mt-1 type-sm text-token-secondary weight-medium">
-            Log operational issues. Anyone can report an incident or resolve an
-            issue with mandatory feedback.
+            Report incidents and track their resolution.
           </p>
         </div>
         <GlassButton
@@ -185,7 +228,38 @@ export function IssuesPage() {
         </div>
       )}
 
-      {issues.length === 0 ? (
+      <div className="flex flex-wrap gap-2">
+        <input
+          type="search"
+          aria-label="Search issues"
+          placeholder="Search issues, reporters or priority"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          className="field-token min-w-0 flex-1 rounded-full h-10 px-4 type-xs"
+        />
+        <select
+          aria-label="Issue status"
+          className="field-token rounded-full px-3 type-xs"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        >
+          <option value="All">All statuses</option>
+          <option>Open</option>
+          <option value="In_Progress">In Progress</option>
+          <option value="Resolved">Fixed</option>
+          <option>Closed</option>
+        </select>
+      </div>
+      {issues.length && !visibleIssues.length ? (
+        <button
+          onClick={() => {
+            setQuery("");
+            setFilter("All");
+          }}
+        >
+          No matches · Clear filters
+        </button>
+      ) : issues.length === 0 ? (
         <EmptyState
           icon={ShieldAlert}
           title="No operational issues reported"
@@ -197,10 +271,10 @@ export function IssuesPage() {
         />
       ) : (
         <div className="space-y-3">
-          {issues.map((iss) => (
+          {visibleIssues.map((iss) => (
             <div
               key={iss.id}
-              className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-3xl surface-card-token border border-token p-5 shadow-token-card"
+              className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 rounded-2xl surface-card-token border border-token p-3.5 shadow-token-card"
             >
               <div className="flex items-start gap-4 min-w-0">
                 <div
@@ -208,10 +282,14 @@ export function IssuesPage() {
                     "flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl",
                     iss.status === "Resolved"
                       ? "bg-token-success/10 text-token-success"
-                      : "bg-token-error/10 text-token-error",
+                      : iss.status === "Closed"
+                        ? "field-token text-token-secondary"
+                        : "bg-token-error/10 text-token-error",
                   )}
                 >
-                  {iss.status === "Resolved" ? (
+                  {iss.status === "Closed" ? (
+                    <X size={20} />
+                  ) : iss.status === "Resolved" ? (
                     <CheckCircle2 size={20} />
                   ) : (
                     <AlertCircle size={20} />
@@ -222,7 +300,12 @@ export function IssuesPage() {
                     <h4 className="type-sm weight-bold text-token-primary truncate">
                       {iss.title}
                     </h4>
-                    <span className="type-10 weight-extrabold uppercase px-2 py-0.5 rounded-full field-token text-token-secondary">
+                    <span
+                      className={cn(
+                        "type-10 weight-extrabold uppercase px-2 py-0.5 rounded-full",
+                        severity[iss.priority],
+                      )}
+                    >
                       {iss.priority}
                     </span>
                   </div>
@@ -230,22 +313,38 @@ export function IssuesPage() {
                     Reported by{" "}
                     <span className="weight-bold text-token-primary">
                       {iss.reporterUser?.name || "Unknown user"}
-                    </span>
+                    </span>{" "}
+                    · {issueTime.format(new Date(iss.createdAt))} IST
+                    {iss.resolvedAt && (
+                      <>
+                        {" "}
+                        · {statusLabel(iss.status)}{" "}
+                        {issueTime.format(new Date(iss.resolvedAt))} IST
+                      </>
+                    )}
                   </p>
                   <p className="type-xs weight-medium text-token-secondary italic">
                     {iss.description || "No notes provided."}
                   </p>
-                  {iss.status === "Resolved" &&
-                    iss.mandatoryResolutionFeedback && (
-                      <p className="type-xs weight-medium text-token-success bg-token-success/10 p-2 rounded-xl mt-1">
-                        <span className="weight-bold">Resolution Note:</span>{" "}
-                        {iss.mandatoryResolutionFeedback}
-                      </p>
-                    )}
+                  {finished(iss) && iss.mandatoryResolutionFeedback && (
+                    <p
+                      className={cn(
+                        "type-xs weight-medium p-2 rounded-xl mt-1",
+                        iss.status === "Closed"
+                          ? "field-token text-token-secondary"
+                          : "text-token-success bg-token-success/10",
+                      )}
+                    >
+                      <span className="weight-bold">
+                        {iss.status === "Closed" ? "Closed because" : "Fix"} ·
+                      </span>{" "}
+                      {iss.mandatoryResolutionFeedback}
+                    </p>
+                  )}
                 </div>
               </div>
 
-              <div className="flex items-center gap-3 shrink-0 self-end sm:self-center">
+              <div className="flex flex-wrap items-center gap-2 self-start lg:self-center">
                 <span
                   className={cn(
                     "rounded-full px-3 py-1 type-xs weight-bold border",
@@ -254,10 +353,10 @@ export function IssuesPage() {
                       : "field-token text-token-primary border-token",
                   )}
                 >
-                  {iss.status}
+                  {statusLabel(iss.status)}
                 </span>
 
-                {iss.status === "Resolved" && (
+                {finished(iss) && (
                   <GlassButton
                     type="button"
                     onClick={() => handleOpenView(iss)}
@@ -266,15 +365,33 @@ export function IssuesPage() {
                     View
                   </GlassButton>
                 )}
-                {iss.status !== "Resolved" && !eventIsComplete && (
+                {isOrganizer && !finished(iss) && !eventIsComplete && (
                   <>
+                    {iss.status === "Open" && (
+                      <GlassButton
+                        variant="primary"
+                        disabled={isResolving}
+                        onClick={() => updateStatus(iss, "In_Progress")}
+                        className="h-8 px-3.5 type-xs rounded-full min-h-0"
+                      >
+                        Mark in progress
+                      </GlassButton>
+                    )}
                     <GlassButton
+                      disabled={isResolving}
+                      onClick={() => handleOpenResolve(iss, "Closed")}
+                      className="h-8 px-3.5 type-xs rounded-full min-h-0"
+                    >
+                      Close
+                    </GlassButton>
+                    <GlassButton
+                      disabled={isResolving}
                       variant="success"
                       icon={<CheckCircle2 size={14} />}
-                      onClick={() => handleOpenResolve(iss)}
-                      className="h-8 px-3.5 type-xs weight-bold rounded-full min-h-0"
+                      onClick={() => handleOpenResolve(iss, "Resolved")}
+                      className="h-8 px-3.5 type-xs rounded-full min-h-0"
                     >
-                      Resolve
+                      Mark fixed
                     </GlassButton>
                   </>
                 )}
@@ -366,14 +483,6 @@ export function IssuesPage() {
         className="w-full max-w-xl"
       >
         <div className="space-y-5 pt-2">
-          <div className="border-b border-token pb-4">
-            <p className="type-xl weight-bold text-token-primary">
-              Issue details
-            </p>
-            <p className="mt-1 type-xs text-token-muted">
-              Read-only information for this resolved issue.
-            </p>
-          </div>
           <div className="grid gap-4 sm:grid-cols-3">
             <div className="rounded-2xl field-token p-4">
               <p className="type-11 weight-medium text-token-muted">Title</p>
@@ -404,7 +513,9 @@ export function IssuesPage() {
           </div>
           <div className="rounded-2xl field-token p-4">
             <p className="type-11 weight-medium text-token-muted">
-              Resolution feedback
+              {targetIssue?.status === "Closed"
+                ? "Reason for closing"
+                : "Fix details"}
             </p>
             <p className="mt-1 type-sm text-token-primary">
               {targetIssue?.mandatoryResolutionFeedback ||
@@ -427,25 +538,42 @@ export function IssuesPage() {
       <GlassModal
         open={resolveModalOpen}
         onClose={() => setResolveModalOpen(false)}
-        title="Close Issue & Submit Feedback"
+        title={closing ? "Close incorrect report" : "Mark issue as fixed"}
       >
-        <form onSubmit={handleConfirmResolve} className="space-y-4 pt-2">
-          <p className="type-xs weight-medium text-token-secondary">
-            Please enter mandatory resolution feedback explaining how{" "}
-            <span className="weight-bold text-token-primary">
-              "{targetIssue?.title}"
-            </span>{" "}
-            was fixed.
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            updateStatus(targetIssue, outcome, feedback);
+          }}
+          className="space-y-4 pt-2"
+        >
+          <p className="type-sm weight-bold text-token-primary">
+            {targetIssue?.title}
           </p>
-
+          {error && (
+            <p role="alert" className="text-token-error type-xs">
+              {error}
+            </p>
+          )}
           <div>
-            <label className="type-xs weight-bold text-token-primary">
-              Resolution Feedback (Mandatory)
+            <label
+              htmlFor="issue-note"
+              className="type-xs weight-bold text-token-primary"
+            >
+              {closing
+                ? "Why was this flagged incorrectly?"
+                : "How was the issue fixed?"}{" "}
+              (required)
             </label>
             <textarea
+              id="issue-note"
               rows={4}
               required
-              placeholder="e.g. Replaced router power cord and reset Access Point 3."
+              placeholder={
+                closing
+                  ? "e.g. Duplicate report for the same incident."
+                  : "e.g. Replaced the faulty power cable."
+              }
               value={feedback}
               onChange={(e) => setFeedback(e.target.value)}
               className="mt-1 w-full rounded-2xl field-token border border-token p-3.5 type-xs weight-medium text-token-primary outline-none resize-none"
@@ -463,12 +591,12 @@ export function IssuesPage() {
             </GlassButton>
             <GlassButton
               type="submit"
-              variant="success"
+              variant={closing ? "primary" : "success"}
               disabled={isResolving || !feedback.trim()}
-              icon={isResolving ? null : <CheckCircle2 size={15} />}
+              icon={isResolving || closing ? null : <CheckCircle2 size={15} />}
               className="h-9 type-xs rounded-full disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {isResolving ? "Resolving..." : "Resolve Issue"}
+              {isResolving ? "Saving…" : closing ? "Close issue" : "Mark fixed"}
             </GlassButton>
           </div>
         </form>

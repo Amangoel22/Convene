@@ -1,12 +1,7 @@
+import { PageHelp } from "./PageHelp";
+import { ThemePicker } from "@/components/ui/ThemePicker";
 // Purpose: Navbar implements this source module.
-import {
-  Bell,
-  ChevronDown,
-  Menu,
-  Plus,
-  Search,
-  ShieldCheck,
-} from "lucide-react";
+import { ChevronDown, Menu, Plus, Search, ShieldCheck } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { UserAvatar } from "@/components/ui/UserAvatar";
@@ -19,6 +14,11 @@ export function Navbar({ onMenuOpen }) {
   const location = useLocation();
   const [scrolled, setScrolled] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const matches = (events) =>
+    events.filter((event) =>
+      event.name.toLowerCase().includes(query.trim().toLowerCase()),
+    );
   const dropdownRef = useRef(null);
 
   const role = useAppStore((state) => state.role);
@@ -85,24 +85,18 @@ export function Navbar({ onMenuOpen }) {
 
         {/* Right Section Controls */}
         <div className="app-navbar-controls flex items-center gap-3">
-          {/* Search Bar */}
-          <div className="hidden sm:flex items-center gap-2.5 h-9 rounded-full field-token border border-token px-3.5 type-xs weight-medium text-token-primary focus-within:ring-1 focus-within:ring-token-accent transition-all w-52 lg:w-64">
-            <Search size={15} className="text-token-muted shrink-0" />
-            <input
-              type="text"
-              placeholder="Search event..."
-              className="bg-transparent outline-none w-full text-token-primary placeholder:text-token-muted type-xs weight-medium"
-            />
-          </div>
-
+          <PageHelp key={pageTitle} page={pageTitle} />
+          <ThemePicker compact />
           {/* Current Event Selector */}
           <div className="relative" ref={dropdownRef}>
             <button
               type="button"
               onClick={() => setDropdownOpen((prev) => !prev)}
-              className="hidden md:flex items-center gap-2 h-9 rounded-full field-token border border-token px-3.5 type-xs weight-bold text-token-primary hover:hover-token cursor-pointer transition-colors"
+              className="flex max-w-[46vw] md:max-w-[32vw] items-center gap-2 h-9 rounded-full field-token border border-token px-3.5 type-xs weight-bold text-token-primary hover:hover-token cursor-pointer transition-colors"
             >
-              <span>{activeEvent?.name || "Select Event"}</span>
+              <span className="truncate" title={activeEvent?.name}>
+                {activeEvent?.name || "Select Event"}
+              </span>
               <ChevronDown
                 size={13}
                 className={cn(
@@ -114,24 +108,37 @@ export function Navbar({ onMenuOpen }) {
 
             {/* Event Dropdown Menu */}
             {dropdownOpen && (
-              <div className="absolute right-0 top-full mt-2 w-64 rounded-2xl surface-card-token border border-token p-2 shadow-xl z-50">
+              <div className="absolute -right-12 sm:right-0 top-full mt-2 w-[min(19rem,85vw)] max-h-[65vh] overflow-y-auto rounded-2xl surface-card-token border border-token p-2 shadow-xl z-50">
                 <p className="px-3 py-1.5 type-10 weight-bold uppercase tracking-wider text-token-muted">
                   Your Events
                 </p>
-                {events.length === 0 ? (
+                <label className="flex gap-2 items-center field-token rounded-xl px-3 py-2 my-1">
+                  <Search size={15} />
+                  <input
+                    type="search"
+                    className="w-full type-xs bg-transparent"
+                    placeholder="Search events"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                </label>
+                {matches(events).length === 0 ? (
                   <p className="px-3 py-2 type-xs weight-medium text-token-muted">
                     No events found
                   </p>
                 ) : (
-                  events.map((evt) => (
-                    <div
+                  matches(events).map((evt) => (
+                    <button
+                      type="button"
+                      title={evt.name}
                       key={evt.id}
                       onClick={() => {
                         setActiveEvent(evt);
+                        setQuery("");
                         setDropdownOpen(false);
                       }}
                       className={cn(
-                        "flex items-center justify-between rounded-xl px-3 py-2 type-xs weight-semibold cursor-pointer transition-colors",
+                        "flex w-full gap-2 items-center justify-between rounded-xl px-3 py-2 type-xs weight-semibold cursor-pointer transition-colors",
                         evt.id === activeEvent?.id
                           ? "accent-surface-token text-token-accent"
                           : "text-token-secondary hover:field-token",
@@ -141,7 +148,7 @@ export function Navbar({ onMenuOpen }) {
                       <span className="type-10 text-token-muted weight-normal">
                         {evt.type}
                       </span>
-                    </div>
+                    </button>
                   ))
                 )}
                 <div className="mt-2 pt-2 border-t border-subtle-token space-y-1">
@@ -157,11 +164,6 @@ export function Navbar({ onMenuOpen }) {
             )}
           </div>
 
-          {/* Notifications */}
-          <button className="flex h-9 w-9 min-h-0 items-center justify-center rounded-full field-token border border-token text-token-secondary hover:hover-token hover:text-token-primary transition-colors">
-            <Bell size={16} />
-          </button>
-
           {/* Actual event access */}
           <div
             className="app-access-pill flex items-center gap-1.5 h-9 rounded-full accent-surface-token border border-token-accent/20 px-3 type-xs weight-bold text-token-accent"
@@ -169,7 +171,7 @@ export function Navbar({ onMenuOpen }) {
           >
             <ShieldCheck size={14} />
             <span className="app-access-label">
-              {isLead ? "Lead Organizer" : "Team Member"}
+              {isLead ? "Organizer" : "Member"}
             </span>
           </div>
 

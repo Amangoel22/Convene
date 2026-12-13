@@ -1,10 +1,14 @@
 // Purpose: auth implements this source module.
 import { organizingEventIds } from "../utils/organizingTeam.js";
-import { sessionCookie, verifyToken } from "../utils/auth.js";
+import { sessionCookie, verifySession } from "../utils/auth.js";
 import { prisma } from "../config/prisma.js";
 
 // Handles authenticate.
 export async function authenticate(req, res, next) {
+  function unauthorized(reason, error) {
+    res.locals.authFailure = reason;
+    return res.status(401).json({ error, code: "SESSION_ENDED" });
+  }
   const authHeader = req.headers.authorization;
   const cookie = sessionCookie(req);
   if (cookie && authHeader)
@@ -14,15 +18,22 @@ export async function authenticate(req, res, next) {
     (process.env.NODE_ENV === "production" ||
       !authHeader?.startsWith("Bearer "))
   )
-    return res
-      .status(401)
-      .json({ error: "Access denied. Authentication token missing." });
-  const decoded = verifyToken(cookie || authHeader.slice(7));
-  if (!decoded?.userId || !Number.isInteger(decoded.version))
-    return res
-      .status(401)
-      .json({ error: "Invalid or expired authentication token." });
+    return unauthorized(
+      "missing_session",
+      "Access denied. Authentication token missing.",
+    );
+  const {
+    claims: decoded,
+    sessionId,
+    reason,
+  } = verifySession(cookie || authHeader.slice(7));
+  if (!decoded)
+    return unauthorized(reason, "Invalid or expired authentication token.");
   try {
+    if (await prisma.revokedSession.findUnique({ where: { id: sessionId } }))
+      return unauthorized("device_revoked", "Session expired.");
+    req.sessionId = sessionId;
+    req.sessionExpiresAt = new Date(decoded.exp * 1000);
     const user = await prisma.user.findUnique({
       where: { id: decoded.userId },
       select: {
@@ -37,7 +48,7 @@ export async function authenticate(req, res, next) {
     if (!user)
       return res.status(404).json({ error: "User account not found." });
     if (decoded.version !== user.sessionVersion)
-      return res.status(401).json({ error: "Session expired." });
+      return unauthorized("account_revoked", "Session expired.");
     const { sessionVersion, ...profile } = user;
     req.sessionVersion = sessionVersion;
     req.user = profile;

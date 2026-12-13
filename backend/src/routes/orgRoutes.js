@@ -1,3 +1,5 @@
+import { importCrew } from "./crewImport.js";
+import { normalizeEmail, validEmail } from "../utils/email.js";
 // Purpose: orgRoutes implements this source module.
 import express from "express";
 import {
@@ -15,6 +17,19 @@ import {
 } from "../middlewares/auth.js";
 
 const router = express.Router();
+router.post(
+  "/:eventId/organizing-teams/import",
+  authenticate,
+  authorizeEventMembership(["organizer"]),
+  authorizeOrgLead(),
+  ...importCrew,
+);
+function publicMember(member) {
+  if (member.userId) delete member.inviteKey;
+  return member;
+}
+const positions = ["leader", "co-leader", "member"];
+
 const memberInclude = {
   user: {
     select: { id: true, name: true, email: true, phone: true, avatarUrl: true },
@@ -88,13 +103,14 @@ router.put(
             phone,
             orgTeamId: team.id,
             inviteKey: createInviteKey(),
+            role: "leader",
             accessLevel: "lead",
           },
           update: {},
           include: { ...memberInclude, orgTeam: true },
         });
       });
-      return res.json({ member });
+      return res.json({ member: publicMember(member) });
     } catch {
       return res
         .status(500)
@@ -185,6 +201,22 @@ router.post(
       return res.status(400).json({
         error: "Every added member must have a 10-digit phone number.",
       });
+    if (
+      members.some(
+        (m) =>
+          m.name?.trim() && !m.userId && !validEmail(normalizeEmail(m.email)),
+      )
+    )
+      return res
+        .status(400)
+        .json({ error: "Every invited member needs a valid email." });
+    if (
+      members.some((m) => m.role && !positions.includes(m.role)) ||
+      members.filter((m) => m.role === "leader").length > 1
+    )
+      return res
+        .status(400)
+        .json({ error: "Choose valid team positions and at most one lead." });
     try {
       const team = await prisma.orgTeam.create({
         data: {
@@ -198,6 +230,7 @@ router.post(
                 return {
                   eventId: req.params.eventId,
                   userId: member.userId || null,
+                  invitedEmail: normalizeEmail(member.email) || null,
                   inviteKey: createInviteKey(),
                   name: member.name.trim(),
                   phone: member.phone?.trim() || null,
@@ -248,6 +281,7 @@ router.post(
             ]);
           }),
       );
+      team.members.forEach(publicMember);
       return res
         .status(201)
         .json({ message: "Organizing team created successfully.", team });
@@ -284,6 +318,20 @@ router.post(
       });
       if (!team)
         return res.status(404).json({ error: "Organizing team not found." });
+      const invitedEmail = normalizeEmail(req.body.email);
+      if (!userId && !validEmail(invitedEmail))
+        return res
+          .status(400)
+          .json({ error: "A valid invited email is required." });
+      if (role && !positions.includes(role))
+        return res.status(400).json({ error: "Invalid team position." });
+      if (
+        role === "leader" &&
+        (await prisma.orgMember.findFirst({
+          where: { orgTeamId: team.id, role: "leader" },
+        }))
+      )
+        return res.status(409).json({ error: "This team already has a lead." });
       const linkedUserId = userId || null;
       const normalizedAccessLevel =
         linkedUserId === req.user.id
@@ -294,6 +342,7 @@ router.post(
           eventId: req.params.eventId,
           orgTeamId: team.id,
           userId: linkedUserId,
+          invitedEmail: invitedEmail || null,
           inviteKey: createInviteKey(),
           name: name.trim(),
           phone: phone?.trim() || null,
@@ -337,7 +386,10 @@ router.post(
       }
       return res
         .status(201)
-        .json({ message: "Team member added successfully.", member });
+        .json({
+          message: "Team member added successfully.",
+          member: publicMember(member),
+        });
     } catch (error) {
       return res
         .status(500)
@@ -423,19 +475,44 @@ router.patch(
       if (!existingMember)
         return res.status(404).json({ error: "Team member not found." });
       if (userId !== undefined && userId !== existingMember.userId)
+        return res.status(409).json({
+          error: "Use a separate invitation for a different account.",
+        });
+      const linkedUserId = existingMember.userId;
+      const invitedEmail = linkedUserId
+        ? existingMember.invitedEmail
+        : normalizeEmail(req.body.email ?? existingMember.invitedEmail);
+      if (!linkedUserId && !validEmail(invitedEmail))
+        return res
+          .status(400)
+          .json({ error: "Add a valid invited email before saving." });
+      if (role && !positions.includes(role))
+        return res.status(400).json({ error: "Invalid team position." });
+      if (
+        role === "leader" &&
+        (await prisma.orgMember.findFirst({
+          where: {
+            orgTeamId: orgTeamId || existingMember.orgTeamId,
+            role: "leader",
+            NOT: { id: existingMember.id },
+          },
+        }))
+      )
         return res
           .status(409)
           .json({
-            error: "Use a separate invitation for a different account.",
+            error: "This team already has a lead. Change their position first.",
           });
-      const linkedUserId = existingMember.userId;
       const normalizedAccessLevel =
-        linkedUserId === req.user.id
-          ? "lead"
-          : normalizeAccessLevel(accessLevel, existingMember.accessLevel);
+        accessLevel === undefined
+          ? existingMember.accessLevel
+          : linkedUserId === req.user.id
+            ? "lead"
+            : normalizeAccessLevel(accessLevel, existingMember.accessLevel);
       const rotate =
         !linkedUserId &&
-        (phone !== existingMember.phone ||
+        (invitedEmail !== existingMember.invitedEmail ||
+          phone !== existingMember.phone ||
           normalizedAccessLevel !== existingMember.accessLevel ||
           (orgTeamId && orgTeamId !== existingMember.orgTeamId));
       const member = await prisma.$transaction(async (tx) => {
@@ -449,7 +526,8 @@ router.patch(
             name: name.trim(),
             phone: phone?.trim() || null,
             userId: linkedUserId,
-            role: role || "member",
+            invitedEmail,
+            role: role || existingMember.role,
             accessLevel: normalizedAccessLevel,
             ...(orgTeamId ? { orgTeamId } : {}),
             ...(rotate ? { inviteKey: createInviteKey() } : {}),
@@ -458,43 +536,50 @@ router.patch(
         });
         if (rotate)
           await tx.eventJoinRequest.deleteMany({ where: { memberId: row.id } });
+        if (
+          linkedUserId &&
+          accessLevel !== undefined &&
+          normalizedAccessLevel !== existingMember.accessLevel
+        ) {
+          await tx.orgAccess.upsert({
+            where: {
+              unique_event_org_access: {
+                eventId: req.params.eventId,
+                userId: linkedUserId,
+              },
+            },
+            update: { accessLevel: normalizedAccessLevel },
+            create: {
+              eventId: req.params.eventId,
+              userId: linkedUserId,
+              accessLevel: normalizedAccessLevel,
+            },
+          });
+          await tx.eventMembership.upsert({
+            where: {
+              unique_event_user: {
+                eventId: req.params.eventId,
+                userId: linkedUserId,
+              },
+            },
+            update: {
+              role:
+                normalizedAccessLevel === "lead" ? "organizer" : "participant",
+            },
+            create: {
+              eventId: req.params.eventId,
+              userId: linkedUserId,
+              role:
+                normalizedAccessLevel === "lead" ? "organizer" : "participant",
+            },
+          });
+        }
         return row;
       });
-      if (linkedUserId) {
-        await prisma.orgAccess.upsert({
-          where: {
-            unique_event_org_access: {
-              eventId: req.params.eventId,
-              userId: linkedUserId,
-            },
-          },
-          update: { accessLevel: normalizedAccessLevel },
-          create: {
-            eventId: req.params.eventId,
-            userId: linkedUserId,
-            accessLevel: normalizedAccessLevel,
-          },
-        });
-        await prisma.eventMembership.upsert({
-          where: {
-            unique_event_user: {
-              eventId: req.params.eventId,
-              userId: linkedUserId,
-            },
-          },
-          update: {
-            role:
-              normalizedAccessLevel === "lead" ? "organizer" : "participant",
-          },
-          create: {
-            eventId: req.params.eventId,
-            userId: linkedUserId,
-            role:
-              normalizedAccessLevel === "lead" ? "organizer" : "participant",
-          },
-        });
-      }
-      return res.json({ message: "Team member updated successfully.", member });
+      return res.json({
+        message: "Team member updated successfully.",
+        member: publicMember(member),
+      });
     } catch (error) {
       return res.status(500).json({
         error: "Failed to update team member.",
@@ -544,11 +629,9 @@ router.delete(
       if (outcome === "missing")
         return res.status(404).json({ error: "Team member not found." });
       if (outcome === "self")
-        return res
-          .status(409)
-          .json({
-            error: "You cannot remove yourself from the organizing team.",
-          });
+        return res.status(409).json({
+          error: "You cannot remove yourself from the organizing team.",
+        });
       return res.json({ message: "Team member removed successfully." });
     } catch (error) {
       return res.status(500).json({

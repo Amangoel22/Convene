@@ -1,6 +1,6 @@
 import express from "express";
 import { allowClient, protectRequests } from "./middlewares/security.js";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import helmet from "helmet";
 import authRoutes from "./routes/authRoutes.js";
 import eventRoutes from "./routes/eventRoutes.js";
@@ -23,6 +23,16 @@ if (process.env.TRUST_PROXY_HOPS) {
 }
 
 app.use((req, res, next) => {
+  res.locals.requestId = randomUUID();
+  res.set("X-Request-Id", res.locals.requestId);
+  res.on("finish", () => {
+    if (res.statusCode >= 500 || res.locals.authFailure)
+      console.warn("Request failed", {
+        requestId: res.locals.requestId,
+        status: res.statusCode,
+        reason: res.locals.authFailure || "server_error",
+      });
+  });
   res.locals.nonce = randomBytes(18).toString("base64");
   next();
 });

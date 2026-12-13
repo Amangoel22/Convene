@@ -25,5 +25,6 @@ Convene is an event operations workspace for college events. It manages schedule
 - [Deployment](08-deployment.md)
 - [Import and Export](09-import-export.md)
 - [Themes and UI](10-themes.md)
+- [QA task list for authentication, teams and imports](11-qa-task-list.md)
 
 The Prisma schema at `backend/prisma/schema.prisma` is the source of truth for the database.

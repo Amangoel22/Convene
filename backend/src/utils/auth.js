@@ -1,6 +1,6 @@
 // Purpose: auth implements this source module.
 import "dotenv/config";
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
 
@@ -47,7 +47,11 @@ export function issueSession(res, user) {
     throw new Error("Missing session version");
   res.cookie(
     cookieName,
-    generateToken({ userId: user.id, version: user.sessionVersion }),
+    generateToken({
+      userId: user.id,
+      version: user.sessionVersion,
+      jti: randomUUID(),
+    }),
     { ...cookieOptions, maxAge: JWT_EXPIRES_IN * 1000 },
   );
 }
@@ -79,17 +83,41 @@ export function generateToken(payload) {
   });
 }
 
-/**
- * Verify JWT token string
- */
-// Handles verifyToken.
-export function verifyToken(token) {
+// Pre-upgrade cookies have no jti. Derive a stable UUID from the verified
+// credential so logout can revoke it without storing the cookie itself.
+function legacySessionId(token) {
+  const bytes = createHash("sha256").update(token).digest().subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x80;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString("hex");
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join("-");
+}
+
+export function verifySession(token) {
   try {
-    return jwt.verify(token, JWT_SECRET, {
+    const claims = jwt.verify(token, JWT_SECRET, {
       algorithms: ["HS256"],
       maxAge: JWT_EXPIRES_IN,
     });
-  } catch {
-    return null;
+    if (
+      !claims.userId ||
+      !Number.isInteger(claims.version) ||
+      !Number.isInteger(claims.exp)
+    )
+      return { reason: "invalid_session" };
+    return { claims, sessionId: claims.jti ?? legacySessionId(token) };
+  } catch (error) {
+    return {
+      reason:
+        error instanceof jwt.TokenExpiredError
+          ? "expired_session"
+          : "invalid_session",
+    };
   }
 }

@@ -1,3 +1,4 @@
+import { initials } from "@/lib/identity";
 import { signOut } from "@/lib/api";
 // Purpose: Sidebar implements this source module.
 import {
@@ -156,22 +157,12 @@ export function Sidebar({ mobileOpen = false, onClose }) {
               title="Your access for the selected event"
             >
               <UserAvatar
-                name={currentUser?.name}
-                initials={
-                  currentUser?.name
-                    ? currentUser.name
-                        .split(" ")
-                        .map((n) => n[0])
-                        .join("")
-                    : isLead
-                      ? "AG"
-                      : "TM"
-                }
+                initials={initials(currentUser?.name)}
                 className="h-8 w-8 type-xs accent-surface-token text-token-accent shrink-0"
               />
               <div className="min-w-0">
                 <p className="truncate type-xs weight-bold text-token-primary">
-                  {currentUser?.name || (isLead ? "Aman Goel" : "Member")}
+                  {currentUser?.name || "Account"}
                 </p>
                 <p className="truncate type-10 weight-medium text-token-muted">
                   {isLead ? "Organizer" : "Member"}
@@ -181,7 +172,7 @@ export function Sidebar({ mobileOpen = false, onClose }) {
 
             <button
               onClick={handleLogout}
-              title="Log Out"
+              title="Log out on this device"
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full field-token text-token-secondary hover:bg-token-error/10 hover:text-token-error transition-colors"
             >
               <LogOut size={15} />

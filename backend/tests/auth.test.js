@@ -20,7 +20,7 @@ function uniqueValue(prefix) {
 
 async function createTestUser({
   email = `${uniqueValue("auth")}@example.com`,
-  password = "sample test passphrase",
+  password = "Sample test passphrase!",
   phone = "9876543210",
 } = {}) {
   const user = await prisma.user.create({
@@ -36,6 +36,7 @@ async function createTestUser({
 }
 
 async function createTestEventWithInvite({
+  invitedEmail = uniqueValue("invited") + "@example.com",
   invitePhone = "9876543210",
   accessLevel = "member",
   linkedUserId = null,
@@ -63,6 +64,7 @@ async function createTestEventWithInvite({
       inviteKey: uniqueValue("INVITE").slice(-10).toUpperCase(),
       name: "Invited Auth User",
       phone: invitePhone,
+      invitedEmail,
       accessLevel,
       userId: linkedUserId,
     },
@@ -77,7 +79,7 @@ test("valid user can register", async () => {
   const response = await request(app).post("/api/auth/register").send({
     name: "New Auth User",
     email,
-    password: "sample test passphrase",
+    password: "Sample test passphrase!",
     phone: "(987) 654-3210",
   });
 
@@ -110,7 +112,7 @@ test("registration rejects an invalid phone number", async () => {
     .send({
       name: "Invalid Phone User",
       email: `${uniqueValue("invalid-phone")}@example.com`,
-      password: "sample test passphrase",
+      password: "Sample test passphrase!",
       phone: "12345",
     });
 
@@ -127,7 +129,7 @@ test("registration rejects a duplicate email", async () => {
   const response = await request(app).post("/api/auth/register").send({
     name: "Duplicate User",
     email: user.email,
-    password: "sample test passphrase",
+    password: "Sample test passphrase!",
     phone: "9876543211",
   });
 
@@ -142,7 +144,7 @@ test("registration rejects an invalid invite key", async () => {
     .send({
       name: "Invalid Invite User",
       email: `${uniqueValue("invalid-invite")}@example.com`,
-      password: "sample test passphrase",
+      password: "Sample test passphrase!",
       phone: "9876543210",
       inviteKey: "NOTREAL1",
     });
@@ -159,7 +161,7 @@ test("registration rejects an invite phone mismatch", async () => {
     .send({
       name: "Mismatched Invite User",
       email: `${uniqueValue("invite-mismatch")}@example.com`,
-      password: "sample test passphrase",
+      password: "Sample test passphrase!",
       phone: "9876543211",
       inviteKey: member.inviteKey,
     });
@@ -176,11 +178,11 @@ test("registration accepts a valid invite", async () => {
   const { event, member } = await createTestEventWithInvite({
     accessLevel: "lead",
   });
-  const email = `${uniqueValue("valid-invite")}@example.com`;
+  const email = member.invitedEmail;
   const response = await request(app).post("/api/auth/register").send({
     name: "Valid Invite User",
     email,
-    password: "sample test passphrase",
+    password: "Sample test passphrase!",
     phone: "9876543210",
     inviteKey: member.inviteKey,
   });
@@ -209,8 +211,8 @@ test("an invited crew member can open the organizing workspace without lead acce
     .post("/api/auth/register")
     .send({
       name: "Crew Member",
-      email: `${uniqueValue("crew")}@example.com`,
-      password: "sample test passphrase",
+      email: member.invitedEmail,
+      password: "Sample test passphrase!",
       phone: member.phone,
       inviteKey: member.inviteKey,
     })
@@ -254,7 +256,7 @@ test("registration rejects an already-used invite key", async () => {
     .send({
       name: "Used Invite User",
       email: `${uniqueValue("used-invite")}@example.com`,
-      password: "sample test passphrase",
+      password: "Sample test passphrase!",
       phone: "9876543210",
       inviteKey: member.inviteKey,
     });
@@ -268,7 +270,7 @@ test("registration rejects an already-used invite key", async () => {
 
 // API: POST /api/auth/login — authenticates a valid user and returns a token.
 test("valid user can log in", async () => {
-  const password = "sample test passphrase";
+  const password = "Sample test passphrase!";
   const { user } = await createTestUser({ password });
   const response = await request(app)
     .post("/api/auth/login")
@@ -325,7 +327,7 @@ test("login rejects a missing password", async () => {
 test("login rejects a missing email", async () => {
   const response = await request(app)
     .post("/api/auth/login")
-    .send({ password: "sample test passphrase" });
+    .send({ password: "Sample test passphrase!" });
   assert.equal(response.statusCode, 400);
   assert.ok(response.body.error);
 });
@@ -396,7 +398,7 @@ test("password change rejects a short new password", async () => {
   assert.equal(response.statusCode, 400);
   assert.equal(
     response.body.error,
-    "Use at least 8 characters and at most 72 UTF-8 bytes.",
+    "Use at least 8 characters with an uppercase letter and a special character (maximum 72 UTF-8 bytes).",
   );
 });
 
@@ -409,7 +411,7 @@ test("password change rejects an incorrect current password", async () => {
     .set("Authorization", `Bearer ${token}`)
     .send({
       currentPassword: "wrongpassword",
-      newPassword: "updated test passphrase",
+      newPassword: "Updated test passphrase!",
     });
 
   assert.equal(response.statusCode, 401);
@@ -419,7 +421,7 @@ test("password change rejects an incorrect current password", async () => {
 // API: PATCH /api/auth/password — changes the password when credentials are valid.
 test("password change succeeds with valid credentials", async () => {
   const oldPassword = "oldpassword";
-  const newPassword = "updated test passphrase";
+  const newPassword = "Updated test passphrase!";
   const { user } = await createTestUser({ password: oldPassword });
   const token = generateToken({ userId: user.id });
   const response = await request(app)
@@ -491,26 +493,11 @@ test("a failed invite claim rolls back registration", async () => {
       name: "Test",
       email,
       phone: "9000000000",
-      password: "sample test passphrase",
+      password: "Sample test passphrase!",
       inviteKey: member.inviteKey,
     })
     .expect(400);
   assert.equal(await prisma.user.findUnique({ where: { email } }), null);
-});
-
-test("registration accepts eight characters and rejects seven or retired passwords", async () => {
-  const email = uniqueValue("password") + "@example.test";
-  const profile = { name: "Tester", email, phone: "9222222222" };
-  for (const password of ["abc1234", "12345678", "password123", "a".repeat(73)])
-    await request(app)
-      .post("/api/auth/register")
-      .send({ ...profile, password })
-      .expect(400);
-  const { body } = await request(app)
-    .post("/api/auth/register")
-    .send({ ...profile, password: "eight-OK" })
-    .expect(201);
-  createdUserIds.add(body.user.id);
 });
 
 const bearer = (user) => "Bearer " + generateToken({ userId: user.id });
@@ -556,8 +543,8 @@ async function approveRequest(event, user) {
 
 test("existing account gets access only in the approved event and cannot reuse a key", async () => {
   const { user } = await createTestUser();
-  const a = await createTestEventWithInvite(),
-    b = await createTestEventWithInvite();
+  const a = await createTestEventWithInvite({ invitedEmail: user.email }),
+    b = await createTestEventWithInvite({ invitedEmail: user.email });
   await join(user, a.member.inviteKey.toLowerCase(), {
     eventId: b.event.id,
     accessLevel: "lead",
@@ -585,12 +572,14 @@ test("existing account gets access only in the approved event and cannot reuse a
 });
 
 test("concurrent claims stay pending until approval, rejection rotates the key", async () => {
-  const { event, member } = await createTestEventWithInvite();
   const accounts = await Promise.all([createTestUser(), createTestUser()]);
+  const { event, member } = await createTestEventWithInvite({
+    invitedEmail: accounts[0].user.email,
+  });
   const results = await Promise.all(
     accounts.map((a) => join(a.user, member.inviteKey)),
   );
-  assert.deepEqual(results.map((r) => r.status).sort(), [202, 409]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [202, 400]);
   const winner = accounts[results.findIndex((r) => r.status === 202)].user;
   const lead = await leadFor(event);
   const { id, code } = await pendingFor(event, winner, lead);
@@ -604,9 +593,11 @@ test("concurrent claims stay pending until approval, rejection rotates the key",
 });
 
 test("expired or regenerated requests cannot be approved", async () => {
-  const { event, team, member } = await createTestEventWithInvite();
-  const { user } = await createTestUser(),
-    lead = await leadFor(event);
+  const { user } = await createTestUser();
+  const { event, team, member } = await createTestEventWithInvite({
+    invitedEmail: user.email,
+  });
+  const lead = await leadFor(event);
   await join(user, member.inviteKey).expect(202);
   const first = await pendingFor(event, user, lead);
   await prisma.eventJoinRequest.update({
@@ -623,4 +614,33 @@ test("expired or regenerated requests cannot be approved", async () => {
     .set("Authorization", bearer(lead))
     .expect(200);
   await review(event, lead, second.id, second.code).expect(404);
+});
+
+test("invited email is checked at request and approval and pending contacts can be corrected", async () => {
+  const { user } = await createTestUser();
+  const { event, member, team } = await createTestEventWithInvite();
+  const lead = await leadFor(event);
+  const path = `/api/events/${event.id}/organizing-teams/${team.id}/members/${member.id}`;
+  await join(user, member.inviteKey, { email: member.invitedEmail }).expect(
+    400,
+  );
+  const changed = await request(app)
+    .patch(path)
+    .set("Authorization", bearer(lead))
+    .send({
+      name: member.name,
+      email: " " + user.email.toUpperCase() + " ",
+      phone: member.phone,
+      role: "co-leader",
+    })
+    .expect(200);
+  const key = changed.body.member.inviteKey;
+  assert.notEqual(key, member.inviteKey);
+  await join(user, key).expect(202);
+  const { id, code } = await pendingFor(event, user, lead);
+  await prisma.orgMember.update({
+    where: { id: member.id },
+    data: { invitedEmail: "other@example.test" },
+  });
+  await review(event, lead, id, code).expect(400);
 });

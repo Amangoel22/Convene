@@ -1,3 +1,4 @@
+import { normalizeEmail, validEmail } from "./email.js";
 import { confirmationCode } from "./auth.js";
 import { randomBytes } from "node:crypto";
 
@@ -26,7 +27,13 @@ export async function requestInvite(tx, rawKey, user) {
   await validateApplicant(tx, member, user);
   // Serialize requests with invite rotation and edits to this roster entry.
   const locked = await tx.orgMember.updateMany({
-    where: { id: member.id, inviteKey, userId: null, phone: member.phone },
+    where: {
+      id: member.id,
+      inviteKey,
+      userId: null,
+      phone: member.phone,
+      invitedEmail: member.invitedEmail,
+    },
     data: { inviteKey },
   });
   if (!locked.count)
@@ -68,6 +75,12 @@ async function validateApplicant(tx, member, user) {
       "Phone number does not match the invited team member.",
     );
 
+  const invited = normalizeEmail(member.invitedEmail);
+  if (!validEmail(invited) || invited !== normalizeEmail(user.email))
+    throw new InviteError(
+      400,
+      "Account email does not match the invitation. Contact your organizer.",
+    );
   const { eventId } = member;
   const identity = { eventId, userId: user.id };
   const existing = await tx.eventMembership.findUnique({
@@ -93,7 +106,10 @@ export async function reviewInvite(tx, eventId, requestId, approve, code) {
       member: { eventId, userId: null },
       expiresAt: { gt: new Date() },
     },
-    include: { member: true, user: { select: { id: true, phone: true } } },
+    include: {
+      member: true,
+      user: { select: { id: true, phone: true, email: true } },
+    },
   });
   if (!pending)
     throw new InviteError(404, "This request expired or was already reviewed.");
@@ -118,6 +134,7 @@ export async function reviewInvite(tx, eventId, requestId, approve, code) {
       inviteKey: member.inviteKey,
       userId: null,
       phone: member.phone,
+      invitedEmail: member.invitedEmail,
       accessLevel: member.accessLevel,
     },
     data: { userId: approve ? user.id : null, inviteKey: createInviteKey() },

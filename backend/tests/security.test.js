@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import request from "supertest";
-import { hashPassword, verifyToken } from "../src/utils/auth.js";
+import {
+  generateToken,
+  hashPassword,
+  verifySession,
+} from "../src/utils/auth.js";
 
 // In-memory fixture. No external database, storage, or user credentials.
 const user = {
@@ -10,7 +14,17 @@ const user = {
   email: "fixture@example.test",
   passwordHash: await hashPassword("a local test passphrase"),
 };
+const revoked = new Set();
 globalThis.prisma = {
+  revokedSession: {
+    async findUnique({ where }) {
+      return revoked.has(where.id);
+    },
+    async upsert({ where }) {
+      revoked.add(where.id);
+    },
+    async deleteMany() {},
+  },
   user: {
     async findUnique({ select }) {
       if (!select) return { ...user };
@@ -57,7 +71,7 @@ test("cookie lifetime, identity, CSRF, password rotation and logout", async () =
       .expect(401);
   }
   const cookie = raw.split(";")[0];
-  const claims = verifyToken(cookie.split("=")[1]);
+  const { claims } = verifySession(cookie.split("=")[1]);
   const seconds = Number(process.env.SESSION_MINUTES ?? 10080) * 60;
   assert.equal(claims.exp - claims.iat, seconds);
   assert.ok(raw.includes(`Max-Age=${seconds};`));
@@ -72,7 +86,7 @@ test("cookie lifetime, identity, CSRF, password rotation and logout", async () =
     .set("X-Convene-Request", "1")
     .send({
       currentPassword: "a local test passphrase",
-      newPassword: "a rotated test passphrase",
+      newPassword: "A rotated test passphrase!",
     })
     .expect(200);
   await me(cookie).expect(401);
@@ -109,4 +123,20 @@ test("auth attempts are limited across route aliases", async () => {
     .post("/auth/login")
     .send({ email: "limited@example.test" })
     .expect(429);
+});
+
+test("idle time does not end a valid session before the configured expiry", (t) => {
+  const lifetime = Number(process.env.SESSION_MINUTES ?? 10080) * 60000;
+  const start = Math.floor(Date.now() / 1000) * 1000;
+  t.mock.timers.enable({ apis: ["Date"], now: start });
+  const token = generateToken({ userId: user.id });
+  if (lifetime > 61 * 60000) {
+    t.mock.timers.setTime(start + 61 * 60000);
+    assert.equal(verifySession(token).claims.userId, user.id);
+  }
+  t.mock.timers.setTime(start + lifetime - 1);
+  assert.equal(verifySession(token).claims.userId, user.id);
+  t.mock.timers.setTime(start + lifetime);
+  assert.equal(verifySession(token).reason, "expired_session");
+  assert.equal(verifySession("invalid").reason, "invalid_session");
 });

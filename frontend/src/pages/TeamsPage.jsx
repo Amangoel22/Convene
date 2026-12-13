@@ -1,3 +1,5 @@
+import { roster, positionLabels } from "@/lib/identity";
+import { ImportModal } from "@/components/participants/ParticipantModals";
 import { MemberName } from "@/components/common/MemberName";
 import { apiFetch } from "@/lib/api";
 import { notify } from "@/lib/notify";
@@ -41,16 +43,11 @@ const API_BASE = getApiBase();
 
 // Normalizes an organizing team for display.
 function formatTeam(team) {
-  const members = team.members || [];
-  const leadMember =
-    members.find((member) => member.role === "leader") ||
-    members.find((member) => member.role === "co-leader") ||
-    members[0];
+  const members = roster(team.members || []);
+  const leadMember = members.find((member) => member.role === "leader");
   const leadUser = leadMember?.user;
   const leadName = leadMember?.name || leadUser?.name || "Unassigned";
-  const leadRole = (leadMember?.role || "member")
-    .replace("-", " ")
-    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+  const leadRole = leadMember ? "Lead" : "";
   return {
     ...team,
     iconName: "Users",
@@ -83,7 +80,7 @@ function formatTeam(team) {
           .join("")
           .slice(0, 2)
           .toUpperCase(),
-        email: user?.email || "",
+        email: user?.email || member.invitedEmail || "",
         phone: member.phone || user?.phone || "",
         avatar: user?.avatarUrl,
       };
@@ -257,17 +254,7 @@ function TeamDrawer({
                       </p>
                       <p className="type-xs weight-medium text-token-muted truncate">
                         {member.userId ? "Joined" : "Invite pending"} ·{" "}
-                        <span
-                          className={
-                            member.accessLevel === "lead"
-                              ? "text-token-accent weight-bold"
-                              : "text-token-secondary"
-                          }
-                        >
-                          {member.accessLevel === "lead"
-                            ? "Organizer"
-                            : "Member"}
-                        </span>
+                        <span>{positionLabels[member.role]}</span>
                       </p>
                     </div>
                   </div>
@@ -360,7 +347,7 @@ function TeamDrawer({
 function CreateTeamModal({ open, onClose, onCreateTeam }) {
   const [name, setName] = useState("");
   const [members, setMembers] = useState([
-    { name: "", phone: "", role: "member" },
+    { name: "", email: "", phone: "", role: "member" },
   ]);
   const [phoneError, setPhoneError] = useState("");
 
@@ -404,10 +391,14 @@ function CreateTeamModal({ open, onClose, onCreateTeam }) {
       responsibilities: ["Operational management and team oversight"],
     };
 
-    const created = await onCreateTeam({ ...newTeam, members });
-    if (!created) return;
+    try {
+      await onCreateTeam(newTeam);
+    } catch (error) {
+      setPhoneError(error.message);
+      return;
+    }
     setName("");
-    setMembers([{ name: "", phone: "", role: "member" }]);
+    setMembers([{ name: "", email: "", phone: "", role: "member" }]);
     setPhoneError("");
     onClose();
   };
@@ -461,7 +452,7 @@ function CreateTeamModal({ open, onClose, onCreateTeam }) {
               onClick={() =>
                 setMembers((current) => [
                   ...current,
-                  { name: "", phone: "", role: "member" },
+                  { name: "", email: "", phone: "", role: "member" },
                 ])
               }
               className="flex items-center gap-1 type-xs weight-bold text-token-accent"
@@ -473,7 +464,7 @@ function CreateTeamModal({ open, onClose, onCreateTeam }) {
             {members.map((member, index) => (
               <div
                 key={index}
-                className="grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_128px_32px] items-center gap-2"
+                className="grid grid-cols-2 sm:grid-cols-[1fr_1.4fr_1fr_108px_32px] items-center gap-2"
               >
                 <input
                   required={index === 0}
@@ -483,6 +474,21 @@ function CreateTeamModal({ open, onClose, onCreateTeam }) {
                     setMembers((current) =>
                       current.map((item, i) =>
                         i === index ? { ...item, name: e.target.value } : item,
+                      ),
+                    )
+                  }
+                  className="h-9 min-w-0 rounded-full field-token border border-token px-3 type-xs outline-none"
+                />
+                <input
+                  type="email"
+                  required={!!member.name.trim()}
+                  placeholder="Email"
+                  aria-label={"Member " + (index + 1) + " email"}
+                  value={member.email}
+                  onChange={(e) =>
+                    setMembers((current) =>
+                      current.map((item, i) =>
+                        i === index ? { ...item, email: e.target.value } : item,
                       ),
                     )
                   }
@@ -514,8 +520,8 @@ function CreateTeamModal({ open, onClose, onCreateTeam }) {
                     }
                     className="h-9 w-full appearance-none rounded-full field-token border border-token pl-3 pr-8 type-xs outline-none"
                   >
-                    <option value="leader">Leader</option>
-                    <option value="co-leader">Co-leader</option>
+                    <option value="leader">Lead</option>
+                    <option value="co-leader">Co-lead</option>
                     <option value="member">Member</option>
                   </select>
                 </div>
@@ -577,7 +583,7 @@ function InviteKeyModal({ member, onClose, onRegenerate }) {
         <p className="type-sm text-token-secondary">
           Share this key privately with <MemberName member={member} />. They can
           enter it at registration or under Join Existing Event using the
-          invited phone number.
+          invited email and phone number.
         </p>
         <div className="rounded-2xl border border-token-accent/20 accent-surface-token px-5 py-6 text-center">
           <p className="type-10 weight-bold uppercase tracking-widest text-token-secondary">
@@ -632,9 +638,8 @@ function EditMemberModal({ member, teams, onClose, onSave }) {
   const [name, setName] = useState(member?.name || "");
   const [phone, setPhone] = useState(member?.phone || "");
   const [role, setRole] = useState(member?.role || "member");
-  const [accessLevel, setAccessLevel] = useState(
-    member?.accessLevel || "member",
-  );
+  const [email, setEmail] = useState("");
+  const [saving, setSaving] = useState(false);
   const [teamId, setTeamId] = useState(member?.orgTeamId || "");
   const [errors, setErrors] = useState({});
   useEffect(() => {
@@ -642,7 +647,7 @@ function EditMemberModal({ member, teams, onClose, onSave }) {
     setName(member.name || "");
     setPhone(member.phone || "");
     setRole((member.role || "member").toLowerCase().replace(" ", "-"));
-    setAccessLevel(member.accessLevel === "lead" ? "lead" : "member");
+    setEmail(member.email || "");
     setTeamId(member.orgTeamId || "");
     setErrors({});
   }, [member]);
@@ -654,7 +659,9 @@ function EditMemberModal({ member, teams, onClose, onSave }) {
     >
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="type-xl weight-bold">Edit Team Member</h2>
+          <h2 className="type-xl weight-bold">
+            {member.id ? "Edit Team Member" : "Add Team Member"}
+          </h2>
           <p className="mt-1 type-xs text-token-secondary">
             Update member details and assignment.
           </p>
@@ -668,7 +675,11 @@ function EditMemberModal({ member, teams, onClose, onSave }) {
       </div>
       <form
         className="mt-5 space-y-3"
-        onSubmit={(event) => {
+        onSubmit={async (event) => {
+          if (saving) {
+            event.preventDefault();
+            return;
+          }
           event.preventDefault();
           const nextErrors = {
             ...(name.trim() ? {} : { name: "Name is required." }),
@@ -676,14 +687,24 @@ function EditMemberModal({ member, teams, onClose, onSave }) {
               ? {}
               : { phone: "Phone number is 10 digits." }),
             ...(role ? {} : { role: "Role is required." }),
-            ...(accessLevel
-              ? {}
-              : { accessLevel: "Organizer access is required." }),
             ...(teamId ? {} : { team: "Team is required." }),
           };
           setErrors(nextErrors);
-          if (!Object.keys(nextErrors).length)
-            onSave({ name, phone, role, accessLevel, orgTeamId: teamId });
+          if (Object.keys(nextErrors).length) return;
+          setSaving(true);
+          try {
+            await onSave({
+              name,
+              phone,
+              email: email.trim(),
+              role,
+              orgTeamId: teamId,
+            });
+          } catch (error) {
+            setErrors({ save: error.message || "Could not save. Try again." });
+          } finally {
+            setSaving(false);
+          }
         }}
       >
         <div>
@@ -717,10 +738,27 @@ function EditMemberModal({ member, teams, onClose, onSave }) {
             <p className="mt-1 type-11 text-token-error">{errors.phone}</p>
           )}
         </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <label className="block type-xs weight-semibold">
+          Email
+          <input
+            type="email"
+            className="mt-1 h-10 w-full field-token rounded-full px-3"
+            required={!member.userId}
+            readOnly={!!member.userId}
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+        </label>
+        {!member.userId && member.id && (
+          <p className="type-xs text-token-muted">
+            Changing the invited email, phone or team replaces the key and
+            cancels any pending request.
+          </p>
+        )}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label className="mb-1 block type-10 weight-bold uppercase tracking-wide text-token-muted">
-              Team role
+              Team position
             </label>
             <div className="relative">
               <select
@@ -732,37 +770,13 @@ function EditMemberModal({ member, teams, onClose, onSave }) {
                 className="h-10 w-full appearance-none rounded-full field-token pl-3 pr-8 type-xs outline-none"
               >
                 <option value="">Select role</option>
-                <option value="leader">Leader</option>
-                <option value="co-leader">Co-leader</option>
+                <option value="leader">Lead</option>
+                <option value="co-leader">Co-lead</option>
                 <option value="member">Member</option>
               </select>
             </div>
             {errors.role && (
               <p className="mt-1 type-11 text-token-error">{errors.role}</p>
-            )}
-          </div>
-          <div>
-            <label className="mb-1 block type-10 weight-bold uppercase tracking-wide text-token-muted">
-              Event access
-            </label>
-            <div className="relative">
-              <select
-                value={accessLevel}
-                onChange={(event) => {
-                  setAccessLevel(event.target.value);
-                  setErrors((current) => ({ ...current, accessLevel: "" }));
-                }}
-                className="h-10 w-full appearance-none rounded-full field-token pl-3 pr-8 type-xs outline-none"
-              >
-                <option value="">Select access</option>
-                <option value="lead">Organizer</option>
-                <option value="member">Member</option>
-              </select>
-            </div>
-            {errors.accessLevel && (
-              <p className="mt-1 type-11 text-token-error">
-                {errors.accessLevel}
-              </p>
             )}
           </div>
           <div>
@@ -791,6 +805,11 @@ function EditMemberModal({ member, teams, onClose, onSave }) {
             )}
           </div>
         </div>
+        {errors.save && (
+          <p role="alert" className="text-token-error type-sm">
+            {errors.save}
+          </p>
+        )}
         <div className="flex justify-end gap-2 pt-3">
           <GlassButton
             type="button"
@@ -801,10 +820,11 @@ function EditMemberModal({ member, teams, onClose, onSave }) {
           </GlassButton>
           <GlassButton
             type="submit"
+            disabled={saving}
             variant="primary"
             className="h-9 rounded-full type-xs"
           >
-            Save changes
+            {saving ? "Saving…" : "Save changes"}
           </GlassButton>
         </div>
       </form>
@@ -814,6 +834,7 @@ function EditMemberModal({ member, teams, onClose, onSave }) {
 
 // Renders organizing teams and member management.
 export function TeamsPage() {
+  const [importOpen, setImportOpen] = useState(false);
   const [teams, setTeams] = useState([]);
   const [requests, setRequests] = useState([]);
   const [refresh, setRefresh] = useState(0);
@@ -946,8 +967,7 @@ export function TeamsPage() {
       setTeams((prev) => [formatTeam(data.team), ...prev]);
       return true;
     }
-    setError(data.error || "Failed to create team.");
-    return false;
+    throw new Error(data.error || "Failed to create team.");
   };
 
   const handleAddMember = async (team) => {
@@ -955,33 +975,38 @@ export function TeamsPage() {
       name: "",
       phone: "",
       role: "member",
-      accessLevel: "member",
+      email: "",
       orgTeamId: team.id,
     });
   };
 
-  const handleSaveNewMember = async ({ name, phone, role, accessLevel }) => {
+  const handleSaveNewMember = async ({
+    name,
+    phone,
+    role,
+    email,
+    orgTeamId,
+  }) => {
     const res = await apiFetch(
-      `${API_BASE}/events/${activeEvent.id}/organizing-teams/${addingMember.orgTeamId}/members`,
+      `${API_BASE}/events/${activeEvent.id}/organizing-teams/${orgTeamId}/members`,
       {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ name, phone, role, accessLevel }),
+        body: JSON.stringify({ name, phone, role, email }),
       },
     );
-    if (!res.ok) return;
+    if (!res.ok)
+      throw new Error((await res.json()).error || "Could not add member.");
     const data = await res.json();
-    const updated = teams.find((item) => item.id === addingMember.orgTeamId);
+    const updated = teams.find((item) => item.id === orgTeamId);
     const nextTeam = formatTeam({
       ...updated,
       members: [...(updated?.members || []), data.member],
     });
     setTeams((prev) =>
-      prev.map((item) =>
-        item.id === addingMember.orgTeamId ? nextTeam : item,
-      ),
+      prev.map((item) => (item.id === orgTeamId ? nextTeam : item)),
     );
     setSelectedTeam(nextTeam);
     setAddingMember(null);
@@ -1050,13 +1075,7 @@ export function TeamsPage() {
     setViewingMemberKey(nextTeam.members.find((item) => item.id === member.id));
   };
 
-  const handleSaveMember = async ({
-    name,
-    phone,
-    role,
-    accessLevel,
-    orgTeamId,
-  }) => {
+  const handleSaveMember = async ({ name, phone, role, email, orgTeamId }) => {
     const res = await apiFetch(
       `${API_BASE}/events/${activeEvent.id}/organizing-teams/${editingMember.orgTeamId}/members/${editingMember.id}`,
       {
@@ -1068,11 +1087,15 @@ export function TeamsPage() {
           name: name.trim(),
           phone,
           role,
-          accessLevel,
+          email,
           orgTeamId,
         }),
       },
     );
+    if (!res.ok)
+      throw new Error(
+        (await res.json()).error || "Could not save this member.",
+      );
     if (res.ok) {
       const saved = await res.json();
       if (saved.member.inviteKey !== editingMember.inviteKey)
@@ -1099,11 +1122,6 @@ export function TeamsPage() {
                   {
                     ...editingMember,
                     ...saved.member,
-                    name: name.trim(),
-                    phone,
-                    role,
-                    accessLevel,
-                    orgTeamId,
                   },
                 ],
               }
@@ -1132,7 +1150,10 @@ export function TeamsPage() {
           </p>
         </div>
         {isLead && !eventIsComplete && (
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <GlassButton onClick={() => setImportOpen(true)}>
+              Import crew
+            </GlassButton>
             <GlassButton
               variant="primary"
               icon={<Plus size={16} strokeWidth={2} />}
@@ -1351,6 +1372,15 @@ export function TeamsPage() {
         onSave={handleSaveNewMember}
       />
 
+      {isLead && importOpen && (
+        <ImportModal
+          crew
+          open
+          eventId={activeEvent.id}
+          onClose={() => setImportOpen(false)}
+          onImported={() => setRefresh((n) => n + 1)}
+        />
+      )}
       {/* Create Team Modal */}
       <CreateTeamModal
         open={createModalOpen}

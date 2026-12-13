@@ -75,6 +75,10 @@ function ProtectedRoute({ children, requireTeam = false }) {
 
   useEffect(() => {
     let isMounted = true;
+    const endSession = () => {
+      if (isMounted) window.location.replace("/login?expired=1");
+    };
+    window.addEventListener("convene:session-ended", endSession);
     // Validates the persisted token and hydrates the user's event session.
     async function validateToken() {
       try {
@@ -127,13 +131,13 @@ function ProtectedRoute({ children, requireTeam = false }) {
               if (isMounted) setLoadFailed(true);
             }
           }
-        } else {
+        } else if (res.status === 401 || res.status === 404) {
           // Token invalid or user deleted from DB
           if (isMounted) clearSession();
           if (isMounted) {
             setIsValid(false);
           }
-        }
+        } else if (isMounted) setLoadFailed(true);
       } catch (err) {
         console.warn("Backend auth check offline/failed:", err.message);
         if (isMounted) setLoadFailed(true);
@@ -144,6 +148,7 @@ function ProtectedRoute({ children, requireTeam = false }) {
 
     validateToken();
     return () => {
+      window.removeEventListener("convene:session-ended", endSession);
       isMounted = false;
     };
   }, [clearSession, setUserSession]);
@@ -175,7 +180,7 @@ function ProtectedRoute({ children, requireTeam = false }) {
 
   if (!isValid) {
     // Send unauthenticated deep links back to the public landing page.
-    return <Navigate to="/" replace />;
+    return <Navigate to="/login?expired=1" replace />;
   }
 
   // Logout clears both identity and active event before navigation completes.

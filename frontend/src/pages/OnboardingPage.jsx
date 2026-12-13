@@ -780,8 +780,8 @@ export function OnboardingPage() {
                       </label>
                       <p className="type-xs text-token-secondary">
                         Use the key for this event and the account with the
-                        invited phone number. Your lead must confirm your
-                        request before you can enter.
+                        invited email and phone number. Your lead must confirm
+                        your request before you can enter.
                       </p>
                       <div className="flex flex-wrap gap-2">
                         <input

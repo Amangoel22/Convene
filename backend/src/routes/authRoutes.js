@@ -10,16 +10,20 @@ import {
   cookieName,
   cookieOptions,
 } from "../utils/auth.js";
+import { normalizeEmail, validEmail, findAccount } from "../utils/email.js";
 import { authenticate } from "../middlewares/auth.js";
 
 import { limitAuth } from "../middlewares/security.js";
 const router = express.Router();
 const retiredPasswords = new Set(["password123", "12345678"]);
-const passwordError = "Use at least 8 characters and at most 72 UTF-8 bytes.";
+const passwordError =
+  "Use at least 8 characters with an uppercase letter and a special character (maximum 72 UTF-8 bytes).";
 function validPassword(value) {
   return (
     typeof value === "string" &&
     Array.from(value.trim()).length >= 8 &&
+    /\p{Lu}/u.test(value) &&
+    /[\p{P}\p{S}]/u.test(value) &&
     Buffer.byteLength(value) <= 72
   );
 }
@@ -31,13 +35,14 @@ function validPassword(value) {
 router.post("/register", limitAuth, async (req, res) => {
   const {
     name,
-    email,
+    email: rawEmail,
     password,
     phone,
     avatarUrl,
     inviteKey: rawInviteKey,
   } = req.body || {};
 
+  const email = normalizeEmail(rawEmail);
   if (!name || !email || !password || !phone) {
     return res.status(400).json({
       error: "Name, email, password, and phone number are required fields.",
@@ -51,7 +56,7 @@ router.post("/register", limitAuth, async (req, res) => {
   if (!validPassword(password))
     return res.status(400).json({ error: passwordError });
   if (
-    typeof email !== "string" ||
+    !validEmail(email) ||
     typeof phone !== "string" ||
     typeof name !== "string" ||
     (rawInviteKey != null && typeof rawInviteKey !== "string")
@@ -66,7 +71,7 @@ router.post("/register", limitAuth, async (req, res) => {
 
   try {
     const inviteKey = rawInviteKey?.trim().toUpperCase() || null;
-    const existingUser = await prisma.user.findUnique({ where: { email } });
+    const existingUser = await findAccount(prisma, email);
     if (existingUser) {
       return res
         .status(409)
@@ -174,7 +179,8 @@ router.post("/join", authenticate, limitAuth, async (req, res, next) => {
 // -------------------------------------------------------------
 // Authenticates a user and returns a session token.
 router.post("/login", limitAuth, async (req, res) => {
-  const { email, password } = req.body || {};
+  const { email: rawEmail, password } = req.body || {};
+  const email = normalizeEmail(rawEmail);
 
   if (
     !email ||
@@ -188,7 +194,7 @@ router.post("/login", limitAuth, async (req, res) => {
   }
 
   try {
-    const user = await prisma.user.findUnique({ where: { email } });
+    const user = await findAccount(prisma, email);
     // Retire the former shared import credential for existing rows too.
     if (
       !user ||
@@ -276,10 +282,20 @@ router.patch("/password", authenticate, limitAuth, async (req, res) => {
 
 router.post("/logout", authenticate, async (req, res, next) => {
   try {
-    await prisma.user.updateMany({
-      where: { id: req.user.id, sessionVersion: req.sessionVersion },
-      data: { sessionVersion: { increment: 1 } },
-    });
+    if (req.body?.everywhere !== true) {
+      await prisma.revokedSession.upsert({
+        where: { id: req.sessionId },
+        create: { id: req.sessionId, expiresAt: req.sessionExpiresAt },
+        update: {},
+      });
+      await prisma.revokedSession.deleteMany({
+        where: { expiresAt: { lte: new Date() } },
+      });
+    } else
+      await prisma.user.updateMany({
+        where: { id: req.user.id, sessionVersion: req.sessionVersion },
+        data: { sessionVersion: { increment: 1 } },
+      });
     res.clearCookie(cookieName, cookieOptions).sendStatus(204);
   } catch (error) {
     next(error);

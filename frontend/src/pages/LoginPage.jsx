@@ -1,3 +1,5 @@
+import { PasswordField } from "@/components/ui/PasswordField";
+import { validPassword, passwordHint } from "@/lib/identity";
 import { apiFetch } from "@/lib/api";
 // Purpose: LoginPage implements this source module.
 import { useState } from "react";
@@ -22,7 +24,11 @@ export function LoginPage() {
 
   const [isRegister, setIsRegister] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(() =>
+    new URLSearchParams(window.location.search).has("expired")
+      ? "Your session ended. Sign in again."
+      : "",
+  );
 
   // Login form state
   const [loginEmail, setLoginEmail] = useState("");
@@ -40,6 +46,10 @@ export function LoginPage() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
+    if (isRegister && !validPassword(regPassword)) {
+      setError(passwordHint);
+      return;
+    }
     setLoading(true);
 
     const endpoint = isRegister
@@ -48,12 +58,12 @@ export function LoginPage() {
     const payload = isRegister
       ? {
           name: regName,
-          email: regEmail,
+          email: regEmail.trim(),
           password: regPassword,
           phone: regPhone,
           inviteKey: regInviteKey,
         }
-      : { email: loginEmail, password: loginPassword };
+      : { email: loginEmail.trim(), password: loginPassword };
 
     try {
       const res = await apiFetch(endpoint, {
@@ -234,7 +244,7 @@ export function LoginPage() {
                   />
                 </div>
 
-                <div>
+                <div className="relative group">
                   <label className="type-xs weight-bold text-token-muted uppercase tracking-wider block mb-1">
                     Email Address
                   </label>
@@ -242,18 +252,30 @@ export function LoginPage() {
                     type="email"
                     required
                     placeholder="name@gmail.com"
+                    aria-label="Email address"
+                    aria-describedby="email-hint"
                     value={regEmail}
                     onChange={(e) => setRegEmail(e.target.value)}
                     className="h-10 w-full rounded-full field-token border border-token px-4 type-xs weight-semibold text-token-primary outline-none placeholder:text-token-muted"
                   />
+                  <span
+                    id="email-hint"
+                    role="tooltip"
+                    className="absolute left-0 top-full z-10 hidden group-focus-within:block rounded-xl surface-card-token border border-token p-3 shadow-lg type-xs text-token-primary"
+                  >
+                    Make sure there are no spaces before or after your email
+                    address.
+                  </span>
                 </div>
 
                 <div>
                   <label className="type-xs weight-bold text-token-muted uppercase tracking-wider block mb-1">
                     Password
                   </label>
-                  <input
-                    type="password"
+                  <PasswordField
+                    label="Password"
+                    key="register"
+                    autoComplete="new-password"
                     required
                     minLength={8}
                     placeholder="At least 8 characters"
@@ -261,6 +283,9 @@ export function LoginPage() {
                     onChange={(e) => setRegPassword(e.target.value)}
                     className="h-10 w-full rounded-full field-token border border-token px-4 type-xs weight-semibold text-token-primary outline-none placeholder:text-token-muted"
                   />
+                  <p className="mt-1 type-xs text-token-secondary">
+                    {passwordHint}
+                  </p>
                 </div>
 
                 <div>
@@ -327,8 +352,10 @@ export function LoginPage() {
                   <label className="type-xs weight-bold text-token-muted uppercase tracking-wider block mb-1">
                     Password
                   </label>
-                  <input
-                    type="password"
+                  <PasswordField
+                    label="Password"
+                    key="login"
+                    autoComplete="current-password"
                     required
                     placeholder="••••••••"
                     value={loginPassword}

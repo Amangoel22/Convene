@@ -1,3 +1,4 @@
+import { initials } from "@/lib/identity";
 import { PageHelp } from "./PageHelp";
 import { ThemePicker } from "@/components/ui/ThemePicker";
 // Purpose: Navbar implements this source module.
@@ -21,6 +22,7 @@ export function Navbar({ onMenuOpen }) {
     );
   const dropdownRef = useRef(null);
 
+  const currentUser = useAppStore((state) => state.currentUser);
   const role = useAppStore((state) => state.role);
   const events = useAppStore((state) => state.events);
   const activeEvent = useAppStore((state) => state.activeEvent);
@@ -184,7 +186,7 @@ export function Navbar({ onMenuOpen }) {
 
           {/* Profile Avatar */}
           <UserAvatar
-            initials={isLead ? "AG" : "TM"}
+            initials={initials(currentUser?.name)}
             className="h-8 w-8 type-xs accent-surface-token text-token-accent"
           />
         </div>

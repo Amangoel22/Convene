@@ -1,4 +1,5 @@
 // Purpose: participantRoutes implements this source module.
+import { findAccount } from "../utils/email.js";
 import express from "express";
 import crypto from "node:crypto";
 import multer from "multer";
@@ -26,11 +27,6 @@ const workbookUpload = multer({
 // Purpose: format database status values for the participant workbook.
 function exportParticipantStatus(status) {
   return status === "Checked_In" ? "Checked In" : status || "Unconfirmed";
-}
-
-// Purpose: create a safe fallback email when an imported row only has a phone number.
-function generatedParticipantEmail(eventId, phone) {
-  return `participant_${eventId}_${phone}@convene.test`;
 }
 
 // Purpose: translate workbook status labels into Prisma enum values.
@@ -101,7 +97,6 @@ async function registerParticipants(req, res) {
       }
     }
 
-
     // Helper to find or create user by email
     const getOrCreateUser = async (name, email, phone) => {
       const cleanEmail =
@@ -112,9 +107,7 @@ async function registerParticipants(req, res) {
         : null;
 
       if (cleanEmail) {
-        let user = await prisma.user.findUnique({
-          where: { email: cleanEmail },
-        });
+        const user = await findAccount(prisma, cleanEmail);
         if (user) return user;
       }
 
@@ -261,7 +254,8 @@ async function registerParticipants(req, res) {
 
     // 2. Add to Existing Team
     if (mode === "existingTeam") {
-      if (!targetTeamId) return res.status(400).json({ error: "Select a target team." });
+      if (!targetTeamId)
+        return res.status(400).json({ error: "Select a target team." });
       const existingTeam = await prisma.participantTeam.findFirst({
         where: { id: targetTeamId, eventId },
       });
@@ -331,7 +325,6 @@ async function registerParticipants(req, res) {
       participant,
     });
   } catch (error) {
-    console.error("Event registration error:", error);
     return res
       .status(500)
       .json({ error: "Event registration failed.", details: error.message });
@@ -388,7 +381,7 @@ router.post(
               update: {
                 name: row.teamName,
                 description: row.teamCollege || row.college || undefined,
-                status: row.teamStatus || undefined,
+                status: row.hasTeamStatus ? row.teamStatus : undefined,
                 internalNotes: row.teamNotes || undefined,
               },
             });
@@ -396,17 +389,8 @@ router.post(
           }
 
           // Imports edit this registration, never the shared login profile.
-          // Phone-only entries get a stable identity within this event.
-          const email = row.email || generatedParticipantEmail(req.params.eventId, row.phone);
-          let user = await tx.user.findUnique({ where: { email } });
-          if (!user && !row.email) {
-            user = await tx.user.findFirst({
-              where: {
-                phone: row.phone,
-                participantInfo: { some: { eventId: req.params.eventId } },
-              },
-            });
-          }
+          const email = row.email;
+          let user = await findAccount(tx, email);
           if (!user) {
             user = await tx.user.create({
               data: {
@@ -451,8 +435,10 @@ router.post(
               internalNotes: row.notes || null,
             },
             update: {
-              checkInStatus: databaseParticipantStatus(row.participantStatus),
-              internalNotes: row.notes || null,
+              checkInStatus: row.hasStatus
+                ? databaseParticipantStatus(row.participantStatus)
+                : undefined,
+              internalNotes: row.notes || undefined,
               ...(row.participantCode
                 ? { participantCode: row.participantCode }
                 : {}),
@@ -471,7 +457,7 @@ router.post(
               userId: user.id,
               role: row.role,
             },
-            update: { role: row.role },
+            update: row.hasRole ? { role: row.role } : {},
           });
           importedParticipants += 1;
         }
@@ -629,18 +615,29 @@ router.patch(
       if (!participant)
         return res.status(404).json({ error: "Participant not found." });
       if (!(await isOrganizer(participant.eventId, req.user.id)))
-        return res.status(403).json({ error: "Only organizers can update participant status." });
+        return res
+          .status(403)
+          .json({ error: "Only organizers can update participant status." });
 
       const updated = await prisma.eventParticipant.update({
         where: { id, eventId: participant.eventId },
         data: {
-          checkInStatus: checkInStatus === "Checked In" ? "Checked_In" : checkInStatus,
+          checkInStatus:
+            checkInStatus === "Checked In" ? "Checked_In" : checkInStatus,
           internalNotes,
         },
       });
-      return res.json({ message: "Participant updated successfully.", participant: updated });
+      return res.json({
+        message: "Participant updated successfully.",
+        participant: updated,
+      });
     } catch (error) {
-      return res.status(500).json({ error: "Failed to update participant.", details: error.message });
+      return res
+        .status(500)
+        .json({
+          error: "Failed to update participant.",
+          details: error.message,
+        });
     }
   },
 );
@@ -657,15 +654,22 @@ async function isOrganizer(eventId, userId) {
 }
 
 router.patch(
-  ["/:eventId/teams/:teamId/:field(status|notes)", "/teams/:teamId/:field(status|notes)"],
+  [
+    "/:eventId/teams/:teamId/:field(status|notes)",
+    "/teams/:teamId/:field(status|notes)",
+  ],
   authenticate,
   async (req, res) => {
     const { teamId, eventId, field } = req.params;
     try {
-      const team = await prisma.participantTeam.findUnique({ where: { id: teamId, eventId } });
+      const team = await prisma.participantTeam.findUnique({
+        where: { id: teamId, eventId },
+      });
       if (!team) return res.status(404).json({ error: "Team not found." });
       if (!(await isOrganizer(team.eventId, req.user.id)))
-        return res.status(403).json({ error: `Only organizers can update team ${field}.` });
+        return res
+          .status(403)
+          .json({ error: `Only organizers can update team ${field}.` });
       const updated = await prisma.participantTeam.update({
         where: { id: team.id, eventId: team.eventId },
         data: {
@@ -674,11 +678,16 @@ router.patch(
         },
       });
       return res.json({
-        message: field === "notes" ? "Team notes updated successfully." : "Team updated successfully.",
+        message:
+          field === "notes"
+            ? "Team notes updated successfully."
+            : "Team updated successfully.",
         team: updated,
       });
     } catch (error) {
-      return res.status(500).json({ error: "Failed to update team.", details: error.message });
+      return res
+        .status(500)
+        .json({ error: "Failed to update team.", details: error.message });
     }
   },
 );

@@ -7,6 +7,7 @@ import { generateToken } from "../src/utils/auth.js";
 
 test("issue workflow honours event access and preserves each final outcome", async (t) => {
   const prisma = {
+    revokedSession: { async findUnique() { return null; } },
     user: { findUnique() {} },
     eventMembership: { findUnique() {} },
     orgAccess: { findUnique() {} },

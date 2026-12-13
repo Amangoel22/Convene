@@ -1,4 +1,6 @@
-import { apiFetch } from "@/lib/api";
+import { PasswordField } from "@/components/ui/PasswordField";
+import { validPassword, passwordHint } from "@/lib/identity";
+import { apiFetch, signOut } from "@/lib/api";
 // Purpose: SettingsPage implements this source module.
 import { PageTitle } from "@/components/ui/PageTitle";
 import { ThemePicker } from "@/components/ui/ThemePicker";
@@ -62,6 +64,10 @@ export function SettingsPage() {
   // Changes the password through the authenticated API and clears secrets after success.
   async function changePassword(event) {
     event.preventDefault();
+    if (!validPassword(passwordForm.newPassword)) {
+      setPasswordState({ saving: false, error: passwordHint, success: "" });
+      return;
+    }
     if (passwordForm.newPassword !== passwordForm.confirmPassword) {
       setPasswordState({
         saving: false,
@@ -168,7 +174,7 @@ export function SettingsPage() {
               Change password
             </h4>
             <p className="mt-0.5 type-xs weight-medium text-token-muted">
-              Use your current password to set a new one for this account.
+              {passwordHint} Changing your password signs out other devices.
             </p>
           </div>
           <div className="grid gap-4 md:grid-cols-3">
@@ -177,12 +183,13 @@ export function SettingsPage() {
               ["newPassword", "New password"],
               ["confirmPassword", "Confirm new password"],
             ].map(([field, label]) => (
-              <label key={field} className="space-y-1.5">
+              <div key={field} className="space-y-1.5">
                 <span className="type-xs weight-bold text-token-secondary">
                   {label}
                 </span>
-                <input
-                  type="password"
+                <PasswordField
+                  key={passwordState.success || field}
+                  label={label}
                   autoComplete={
                     field === "currentPassword"
                       ? "current-password"
@@ -196,7 +203,7 @@ export function SettingsPage() {
                   required
                   minLength={field === "currentPassword" ? undefined : 8}
                 />
-              </label>
+              </div>
             ))}
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -221,6 +228,19 @@ export function SettingsPage() {
             </button>
           </div>
         </form>
+        <button
+          type="button"
+          className="type-sm text-token-error weight-semibold"
+          onClick={async () => {
+            if (
+              window.confirm("Sign out all browsers using this account?") &&
+              (await signOut(true))
+            )
+              window.location.replace("/login");
+          }}
+        >
+          Sign out everywhere
+        </button>
       </div>
     </div>
   );

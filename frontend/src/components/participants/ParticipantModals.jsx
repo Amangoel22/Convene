@@ -346,7 +346,13 @@ export function CreateParticipantModal({
 }
 
 // Purpose: upload a normalized one-sheet participant workbook to the event importer.
-export function ImportModal({ open, onClose, eventId, onImported }) {
+export function ImportModal({
+  open,
+  onClose,
+  eventId,
+  onImported,
+  crew = false,
+}) {
   const inputRef = useRef(null);
   const [file, setFile] = useState(null);
   const [error, setError] = useState("");
@@ -376,7 +382,9 @@ export function ImportModal({ open, onClose, eventId, onImported }) {
       const form = new FormData();
       form.append("file", file);
       const response = await apiFetch(
-        `${API_BASE}/participants/${eventId}/participants/import`,
+        crew
+          ? `${API_BASE}/events/${eventId}/organizing-teams/import`
+          : `${API_BASE}/participants/${eventId}/participants/import`,
         {
           method: "POST",
 
@@ -393,7 +401,7 @@ export function ImportModal({ open, onClose, eventId, onImported }) {
         return;
       }
       setMessage(
-        `${payload.participants} participants imported across ${payload.teams} teams.`,
+        `${payload.participants} ${crew ? "crew members" : "participants"} imported across ${payload.teams} teams.`,
       );
       await onImported?.();
       setFile(null);
@@ -414,11 +422,15 @@ export function ImportModal({ open, onClose, eventId, onImported }) {
       <div className="flex items-start justify-between gap-4">
         <div>
           <h2 className="type-xl weight-bold text-token-primary">
-            Import participants
+            {crew ? "Import crew" : "Import participants"}
           </h2>
           <p className="mt-1 type-xs weight-medium text-token-secondary">
-            Upload the single-sheet workbook exported by your registration
-            platform.
+            Every row needs Team Code, Team Name, Participant Name, Phone and
+            Email. Other columns are optional. Extra columns are ignored. A
+            missing required value stops the whole import.{" "}
+            {crew
+              ? "Use new team names only. Role can be Lead, Co-lead or Member. Imported crew need approval."
+              : "New entries default to Member and Unconfirmed."}
           </p>
         </div>
         <button

@@ -8,16 +8,34 @@ export function getApiBase() {
     : `${configuredUrl}/api`;
 }
 
-export function apiFetch(url, options = {}) {
+export async function apiFetch(url, options = {}) {
   const headers = new Headers(options.headers);
   headers.set("X-Convene-Request", "1");
-  return fetch(url, { ...options, headers, credentials: "include" });
+  const response = await fetch(url, {
+    ...options,
+    headers,
+    credentials: "include",
+  });
+  if (
+    response.status === 401 &&
+    !/\/auth\/(login|register|me|logout)$/.test(url)
+  ) {
+    const data = await response
+      .clone()
+      .json()
+      .catch(() => ({}));
+    if (data.code === "SESSION_ENDED")
+      window.dispatchEvent(new Event("convene:session-ended"));
+  }
+  return response;
 }
 
-export async function signOut() {
+export async function signOut(everywhere = false) {
   try {
     const result = await apiFetch(getApiBase() + "/auth/logout", {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ everywhere }),
     });
     if (result.ok || result.status === 401 || result.status === 404)
       return true;

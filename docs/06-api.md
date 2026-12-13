@@ -2,13 +2,17 @@
 
 Base URL: `/api`
 
-All protected endpoints use `Authorization: Bearer <jwt>`.
+Production uses an HttpOnly session cookie. Browser requests include credentials and send `X-Convene-Request: 1` on writes. The development and test environments also accept a bearer token when no cookie is present.
 
 ## Authentication
 
 - `POST /auth/register`
 - `POST /auth/login`
 - `GET /auth/me`
+- `POST /auth/logout` revokes the current session. Send `{"everywhere": true}` for all sessions.
+- `PATCH /auth/password` invalidates previous logins and issues a new session to the current browser.
+
+A protected request returning HTTP 401 with `code` equal to `SESSION_ENDED` requires a new sign-in. An incorrect current password also returns 401 but leaves the session active. Use the response's `X-Request-Id` to look up the reason in application logs.
 
 ## Events
 

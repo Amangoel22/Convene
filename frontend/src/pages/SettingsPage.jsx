@@ -25,6 +25,7 @@ function savePreference(key, value) {
 
 // Renders account and local preference controls.
 export function SettingsPage() {
+  const email = useAppStore((state) => state.currentUser?.email ?? "");
   const signedIn = useAppStore((state) => Boolean(state.currentUser));
   const [notifications, setNotifications] = useState(
     () => readPreference(STORAGE_KEYS.notifications, "true") === "true",
@@ -64,11 +65,14 @@ export function SettingsPage() {
   // Changes the password through the authenticated API and clears secrets after success.
   async function changePassword(event) {
     event.preventDefault();
-    if (!validPassword(passwordForm.newPassword)) {
+    const fields = new FormData(event.currentTarget);
+    const currentPassword = fields.get("currentPassword");
+    const newPassword = fields.get("newPassword");
+    if (!validPassword(newPassword)) {
       setPasswordState({ saving: false, error: passwordHint, success: "" });
       return;
     }
-    if (passwordForm.newPassword !== passwordForm.confirmPassword) {
+    if (newPassword !== fields.get("confirmPassword")) {
       setPasswordState({
         saving: false,
         error: "New passwords do not match.",
@@ -84,8 +88,8 @@ export function SettingsPage() {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          currentPassword: passwordForm.currentPassword,
-          newPassword: passwordForm.newPassword,
+          currentPassword,
+          newPassword,
         }),
       });
       const data = await response.json().catch(() => ({}));
@@ -166,6 +170,9 @@ export function SettingsPage() {
         </div>
 
         <form
+          id="change-password"
+          method="post"
+          autoComplete="on"
           onSubmit={changePassword}
           className="border-t border-subtle-token pt-6 space-y-4"
         >
@@ -177,6 +184,12 @@ export function SettingsPage() {
               {passwordHint} Changing your password signs out other devices.
             </p>
           </div>
+          <input
+            type="hidden"
+            name="username"
+            autoComplete="username"
+            value={email}
+          />
           <div className="grid gap-4 md:grid-cols-3">
             {[
               ["currentPassword", "Current password"],
@@ -184,10 +197,15 @@ export function SettingsPage() {
               ["confirmPassword", "Confirm new password"],
             ].map(([field, label]) => (
               <div key={field} className="space-y-1.5">
-                <span className="type-xs weight-bold text-token-secondary">
+                <label
+                  htmlFor={field}
+                  className="type-xs weight-bold text-token-secondary"
+                >
                   {label}
-                </span>
+                </label>
                 <PasswordField
+                  id={field}
+                  name={field}
                   key={passwordState.success || field}
                   label={label}
                   autoComplete={

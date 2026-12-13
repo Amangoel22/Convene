@@ -1,3 +1,4 @@
+import { passwordError, validPassword } from "../utils/passwordPolicy.js";
 import { requestInvite, InviteError } from "../utils/invites.js";
 // Provides account registration, login, and authenticated profile endpoints.
 import express from "express";
@@ -16,17 +17,6 @@ import { authenticate } from "../middlewares/auth.js";
 import { limitAuth } from "../middlewares/security.js";
 const router = express.Router();
 const retiredPasswords = new Set(["password123", "12345678"]);
-const passwordError =
-  "Use at least 8 characters with an uppercase letter and a special character (maximum 72 UTF-8 bytes).";
-function validPassword(value) {
-  return (
-    typeof value === "string" &&
-    Array.from(value.trim()).length >= 8 &&
-    /\p{Lu}/u.test(value) &&
-    /[\p{P}\p{S}]/u.test(value) &&
-    Buffer.byteLength(value) <= 72
-  );
-}
 
 // -------------------------------------------------------------
 // POST /api/auth/register - Register a new user

@@ -11,3 +11,6 @@ summary.md
 # Local security reports
 /security.md
 /security update.md
+
+# Operator-only recovery tool
+/backend/reset-password.mjs

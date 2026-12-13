@@ -46,7 +46,11 @@ export function LoginPage() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
-    if (isRegister && !validPassword(regPassword)) {
+    // Read the submitted fields even when a password manager fills them silently.
+    const fields = new FormData(e.currentTarget);
+    const email = fields.get("email").trim();
+    const password = fields.get("password");
+    if (isRegister && !validPassword(password)) {
       setError(passwordHint);
       return;
     }
@@ -57,13 +61,13 @@ export function LoginPage() {
       : `${API_BASE}/auth/login`;
     const payload = isRegister
       ? {
-          name: regName,
-          email: regEmail.trim(),
-          password: regPassword,
-          phone: regPhone,
-          inviteKey: regInviteKey,
+          name: fields.get("name"),
+          email,
+          password,
+          phone: fields.get("phone").replace(/\D/g, ""),
+          inviteKey: fields.get("inviteKey"),
         }
-      : { email: loginEmail.trim(), password: loginPassword };
+      : { email, password };
 
     try {
       const res = await apiFetch(endpoint, {
@@ -227,14 +231,27 @@ export function LoginPage() {
           )}
 
           {/* Auth Form */}
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form
+            key={isRegister ? "register" : "login"}
+            id={isRegister ? "register" : "login"}
+            method="post"
+            autoComplete="on"
+            onSubmit={handleSubmit}
+            className="space-y-4"
+          >
             {isRegister ? (
               <>
                 <div>
-                  <label className="type-xs weight-bold text-token-muted uppercase tracking-wider block mb-1">
+                  <label
+                    htmlFor="register-name"
+                    className="type-xs weight-bold text-token-muted uppercase tracking-wider block mb-1"
+                  >
                     Full Name
                   </label>
                   <input
+                    id="register-name"
+                    name="name"
+                    autoComplete="name"
                     type="text"
                     required
                     placeholder="Name"
@@ -245,10 +262,16 @@ export function LoginPage() {
                 </div>
 
                 <div className="relative group">
-                  <label className="type-xs weight-bold text-token-muted uppercase tracking-wider block mb-1">
+                  <label
+                    htmlFor="register-email"
+                    className="type-xs weight-bold text-token-muted uppercase tracking-wider block mb-1"
+                  >
                     Email Address
                   </label>
                   <input
+                    id="register-email"
+                    name="email"
+                    autoComplete="username"
                     type="email"
                     required
                     placeholder="name@gmail.com"
@@ -269,10 +292,15 @@ export function LoginPage() {
                 </div>
 
                 <div>
-                  <label className="type-xs weight-bold text-token-muted uppercase tracking-wider block mb-1">
+                  <label
+                    htmlFor="register-password"
+                    className="type-xs weight-bold text-token-muted uppercase tracking-wider block mb-1"
+                  >
                     Password
                   </label>
                   <PasswordField
+                    id="register-password"
+                    name="password"
                     label="Password"
                     key="register"
                     autoComplete="new-password"
@@ -289,10 +317,16 @@ export function LoginPage() {
                 </div>
 
                 <div>
-                  <label className="type-xs weight-bold text-token-muted uppercase tracking-wider block mb-1">
+                  <label
+                    htmlFor="register-phone"
+                    className="type-xs weight-bold text-token-muted uppercase tracking-wider block mb-1"
+                  >
                     Phone Number
                   </label>
                   <input
+                    id="register-phone"
+                    name="phone"
+                    autoComplete="tel-national"
                     type="tel"
                     required
                     maxLength={10}
@@ -309,13 +343,19 @@ export function LoginPage() {
                 </div>
 
                 <div>
-                  <label className="type-xs weight-bold text-token-muted uppercase tracking-wider block mb-1">
+                  <label
+                    htmlFor="register-invite"
+                    className="type-xs weight-bold text-token-muted uppercase tracking-wider block mb-1"
+                  >
                     Event Invite Key{" "}
                     <span className="normal-case weight-medium">
                       (optional, requires lead approval)
                     </span>
                   </label>
                   <input
+                    id="register-invite"
+                    name="inviteKey"
+                    autoComplete="off"
                     type="text"
                     maxLength={10}
                     value={regInviteKey}
@@ -335,10 +375,16 @@ export function LoginPage() {
             ) : (
               <>
                 <div>
-                  <label className="type-xs weight-bold text-token-muted uppercase tracking-wider block mb-1">
+                  <label
+                    htmlFor="login-email"
+                    className="type-xs weight-bold text-token-muted uppercase tracking-wider block mb-1"
+                  >
                     Email Address
                   </label>
                   <input
+                    id="login-email"
+                    name="email"
+                    autoComplete="username"
                     type="email"
                     required
                     placeholder="user@example.com"
@@ -349,10 +395,15 @@ export function LoginPage() {
                 </div>
 
                 <div>
-                  <label className="type-xs weight-bold text-token-muted uppercase tracking-wider block mb-1">
+                  <label
+                    htmlFor="login-password"
+                    className="type-xs weight-bold text-token-muted uppercase tracking-wider block mb-1"
+                  >
                     Password
                   </label>
                   <PasswordField
+                    id="login-password"
+                    name="password"
                     label="Password"
                     key="login"
                     autoComplete="current-password"

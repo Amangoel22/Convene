@@ -58,7 +58,9 @@ test("cookie lifetime, identity, CSRF, password rotation and logout", async () =
   }
   const cookie = raw.split(";")[0];
   const claims = verifyToken(cookie.split("=")[1]);
-  assert.ok(claims.exp - claims.iat <= 7200);
+  const seconds = Number(process.env.SESSION_MINUTES ?? 10080) * 60;
+  assert.equal(claims.exp - claims.iat, seconds);
+  assert.ok(raw.includes(`Max-Age=${seconds};`));
   const me = (value) => request(app).get("/api/auth/me").set("Cookie", value);
   const profile = await me(cookie).expect(200);
   assert.equal(profile.body.user.id, user.id);

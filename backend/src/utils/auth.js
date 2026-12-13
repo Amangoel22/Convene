@@ -22,9 +22,10 @@ export function confirmationCode(requestId) {
     .slice(0, 10)
     .toUpperCase();
 }
-const minutes = Number(process.env.SESSION_MINUTES ?? 60);
-if (!Number.isInteger(minutes) || minutes < 1 || minutes > 120)
-  throw new Error("SESSION_MINUTES must be 1–120");
+const weekMinutes = 7 * 24 * 60;
+const minutes = Number(process.env.SESSION_MINUTES ?? weekMinutes);
+if (!Number.isInteger(minutes) || minutes < 1 || minutes > weekMinutes)
+  throw new Error(`SESSION_MINUTES must be 1–${weekMinutes}`);
 const JWT_EXPIRES_IN = minutes * 60;
 export const cookieName = production ? "__Host-convene" : "convene_session";
 export const cookieOptions = {

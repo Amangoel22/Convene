@@ -56,26 +56,24 @@
 
 Convene replaces the mixture of spreadsheets, chat threads, shared files, and last-minute messages used to coordinate live events. Every operational record belongs to an event, and every event view is filtered through authenticated membership.
 
-## The workspace, visually
+## Inside the workspace
 
-```text
-┌──────────────────────────────────────────────────────────────────────┐
-│  CONVENE  /  MISSION CONTROL                         LIVE EVENT       │
-├───────────────┬──────────────────────────────────────────────────────┤
-│  Dashboard    │  EVENT OVERVIEW                                      │
-│  Participants │  ┌────────────┐ ┌────────────┐ ┌────────────┐        │
-│  Tasks        │  │ 24 people  │ │ 16 tasks   │ │ 84% on time│        │
-│  Duties       │  └────────────┘ └────────────┘ └────────────┘        │
-│  Teams        │                                                      │
-│  Run of Show  │  ──●────────●────────○────────○──  RUN OF SHOW       │
-│               │    Opening   Sessions   Build      Finale             │
-│  Inventory    │                                                      │
-│  Resources    │  YOUR TASKS              YOUR DUTIES                  │
-│  Issues       │  □ Stage setup           09:00–10:00  Registration    │
-└───────────────┴──────────────────────────────────────────────────────┘
-```
+These screenshots follow a fictional event, the Forma Design Summit, during its live design labs.
 
-The interface is intentionally organized around three questions: **what is happening now, who owns the next action, and what changed?**
+### Mission Control
+
+The dashboard shows what's live, how long until the next stage, and which tasks and shifts need your attention.
+
+![Mission Control with Design labs live in Studio A, a countdown to lunch, and the organizer’s duties and tasks](docs/screenshots/dashboard.png)
+
+### Run of Show and Teams
+
+Open either screenshot for the full-size view.
+
+| Run of Show | Teams |
+| --- | --- |
+| [![Event timeline showing two completed stages, the live design labs and three upcoming stages](docs/screenshots/run-of-show.png)](docs/screenshots/run-of-show.png) | [![Team directory showing six organizing teams, their leads and member counts](docs/screenshots/teams.png)](docs/screenshots/teams.png) |
+| Check the time and venue for each stage, update the schedule, or mark a stage complete. | Find a team lead, check staffing, import crew members, or review join requests. |
 
 ## What the product does
 
